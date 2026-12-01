@@ -437,17 +437,100 @@ public class SMTHHelper {
     }
   }
 
+  /** 附件大小上限：4.8MB触发压缩（水木限制5MB） */
+  private static final long ATTACH_LIMIT_BYTES = (long) (4.8 * 1024 * 1024);
+  /** 压缩目标：4.7MB，留0.1MB余量 */
+  private static final int ATTACH_TARGET_BYTES = (int) (4.7 * 1024 * 1024);
+
+  /**
+   * 把超大附件二分压缩到约4.7MB：
+   * 1) JPEG：固定尺寸，二分quality(50~95)，6~8次逼近；quality=50仍超→等比缩小尺寸重来
+   * 2) PNG：无损，quality无效，用等比缩小尺寸逼近
+   * 全程在内存ByteArrayOutputStream里编码测大小，不写磁盘。
+   */
+  private static byte[] compressToTargetSize(final String filename) {
+    Bitmap bitmap = BitmapFactory.decodeFile(filename);
+    if (bitmap == null) return null;
+    boolean isPng = filename.toLowerCase(java.util.Locale.US).endsWith(".png");
+    try {
+      for (int scaleRound = 0; scaleRound < 6; scaleRound++) {
+        if (isPng) {
+          byte[] out = encodeBitmap(bitmap, Bitmap.CompressFormat.PNG, 100);
+          if (out != null && out.length <= ATTACH_TARGET_BYTES) return out;
+          bitmap = scaleBitmap(bitmap, 0.8f);
+          if (bitmap == null) return null;
+        } else {
+          byte[] lowOut = encodeBitmap(bitmap, Bitmap.CompressFormat.JPEG, 50);
+          if (lowOut == null) return null;
+          if (lowOut.length > ATTACH_TARGET_BYTES) {
+            bitmap = scaleBitmap(bitmap, 0.8f);
+            if (bitmap == null) return null;
+            continue;
+          }
+          int low = 50, high = 95, best = 50;
+          byte[] bestOut = lowOut;
+          while (low <= high) {
+            int mid = (low + high) / 2;
+            byte[] out = encodeBitmap(bitmap, Bitmap.CompressFormat.JPEG, mid);
+            if (out == null) break;
+            if (out.length <= ATTACH_TARGET_BYTES) {
+              best = mid;
+              bestOut = out;
+              low = mid + 1;
+            } else {
+              high = mid - 1;
+            }
+          }
+          Log.d(TAG, "compressToTargetSize: JPEG quality=" + best + " size=" + bestOut.length);
+          return bestOut;
+        }
+      }
+    } catch (OutOfMemoryError e) {
+      Log.e(TAG, "compressToTargetSize OOM", e);
+    }
+    return null;
+  }
+
+  private static Bitmap scaleBitmap(Bitmap src, float ratio) {
+    int w = (int) (src.getWidth() * ratio);
+    int h = (int) (src.getHeight() * ratio);
+    if (w < 1 || h < 1) return null;
+    return Bitmap.createScaledBitmap(src, w, h, true);
+  }
+
+  private static byte[] encodeBitmap(Bitmap bitmap, Bitmap.CompressFormat format, int quality) {
+    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+    try {
+      bitmap.compress(format, quality, bos);
+      return bos.toByteArray();
+    } finally {
+      try { bos.close(); } catch (java.io.IOException ignore) {}
+    }
+  }
+
   public static byte[] getBitmapBytesWithResize(final String filename, boolean bCompress) {
     // final SMTHHelper helper = SMTHHelper.getInstance();
     Log.d(TAG, "getBitmapBytesWithResize: " + filename);
 
     if (filename.toLowerCase().endsWith(".gif")) {
-      // gif, don't resize
+      // GIF：原图直接上传，不处理
+      return getBytesFromFile(new File(filename));
+    } else if (!bCompress) {
+      // 压缩开关关闭：原图直传；但若超过4.8MB(水木附件限5MB)则二分压缩到4.7MB
       File infile = new File(filename);
-      return getBytesFromFile(infile);
+      byte[] raw = getBytesFromFile(infile);
+      if (raw != null && raw.length > ATTACH_LIMIT_BYTES) {
+        Log.d(TAG, "getBitmapBytesWithResize: raw=" + raw.length + " > 4.8MB, compress to target");
+        byte[] compressed = compressToTargetSize(filename);
+        if (compressed != null) {
+          Log.d(TAG, "getBitmapBytesWithResize: compressed=" + compressed.length);
+          return compressed;
+        }
+      }
+      return raw;
     } else {
-      // static image, resize it
-      Bitmap theBitmap = loadResizedBitmapFromFile(filename, 1200, 1200, bCompress);
+      // 压缩开启：缩放到<=1200x1200后重编码保存
+      Bitmap theBitmap = loadResizedBitmapFromFile(filename, 1200, 1200, true);
 
       // save bitmap to temp file
       String newfilename = saveBitmapToFile(theBitmap, filename);
@@ -1538,6 +1621,12 @@ public class SMTHHelper {
         url = url.replace(SMTH_IMAGE_PREFIX_DIRECT, SMTH_IMAGE_PREFIX_CDN);
       } else {
         url = url.replace(SMTH_IMAGE_PREFIX_CDN, SMTH_IMAGE_PREFIX_DIRECT);
+      }
+      // 记录附件图片的URL转换（原始→最终），便于排查"www能看app不能看"
+      if (original != null && original.contains("/nForum/att/")) {
+        com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageURL", "ATT",
+            com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+            "original=" + original + " | final=" + url);
       }
     }
 

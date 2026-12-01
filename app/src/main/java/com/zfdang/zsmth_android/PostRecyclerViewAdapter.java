@@ -217,27 +217,43 @@ public class PostRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerView.V
     // item view 也要挂 onTouch：引文 TextView 的三角点击需要子 View 先收到事件。
     // 同时 RecyclerView 本身也挂了 onTouch(见 PostListActivity) 覆盖 item 之间的分割线：
     // 子 View 消费(如点引文三角)则不会传给 RecyclerView；未消费(如点分割线)则由 RecyclerView 处理翻页。
+    final Post replyPost = post;
     holder.mView.setOnTouchListener(new View.OnTouchListener() {
       @Override public boolean onTouch(View v, MotionEvent event) {
+        // 红色"回"字：扩大点击范围为矩形——以按钮屏幕坐标为基准，左右各扩按钮宽度的50%。
+        // 在转发给父手势层之前判断，命中就消费，避免触发翻页/长按。
+        if (isReplyButtonHit(holder.mPostReplyBtn, event)) {
+          if (event.getAction() == MotionEvent.ACTION_UP && mListener instanceof PostListActivity) {
+            com.zfdang.zsmth_android.helpers.HapticFeedback.vibrate(v.getContext());
+            ((PostListActivity) mListener).startReplyToPost(replyPost);
+          }
+          return true; // 命中矩形：所有事件都消费
+        }
         if (mListener != null && mListener instanceof View.OnTouchListener) {
           return ((View.OnTouchListener) mListener).onTouch(v, event);
         }
         return false;
       }
     });
-    // 红色"回"字：点击直接回帖。
-    // 用OnTouchListener消费ACTION_UP并触发回帖(返回true)：既不冒泡到父View手势层触发翻页/长按，
-    // 也避免setOnTouchListener返回true吞掉onClick的问题。
-    final Post replyPost = post;
-    holder.mPostReplyBtn.setOnTouchListener(new View.OnTouchListener() {
-      @Override public boolean onTouch(View v, MotionEvent event) {
-        if (event.getAction() == MotionEvent.ACTION_UP && mListener instanceof PostListActivity) {
-          com.zfdang.zsmth_android.helpers.HapticFeedback.vibrate(v.getContext());
-          ((PostListActivity) mListener).startReplyToPost(replyPost);
-        }
-        return true; // 完全消费，不传给父View的翻页/长按手势层
-      }
-    });
+  }
+
+  /** 判断触摸点是否落在"回"字按钮的扩展矩形内：左右各扩50%，上下各扩50%(最小48dp高) */
+  private boolean isReplyButtonHit(View button, MotionEvent event) {
+    if (button == null || button.getVisibility() != View.VISIBLE) return false;
+    int[] loc = new int[2];
+    button.getLocationOnScreen(loc);
+    float w = button.getWidth();
+    float h = button.getHeight();
+    // 左右各扩按钮宽度的50%
+    float left = loc[0] - w * 0.5f;
+    float right = loc[0] + w * 1.5f;
+    // 上下各扩按钮高度的50%，并保证命中区至少48dp(Android建议的触控目标尺寸)
+    float halfH = Math.max(h * 0.75f, 24f * button.getContext().getResources().getDisplayMetrics().density);
+    float centerY = loc[1] + h / 2f;
+    float top = centerY - halfH;
+    float bottom = centerY + halfH;
+    return event.getRawX() >= left && event.getRawX() <= right
+        && event.getRawY() >= top && event.getRawY() <= bottom;
   }
 
   @Override public int getItemCount() {

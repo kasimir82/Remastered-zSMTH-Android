@@ -34,7 +34,7 @@ public class TopicListContent {
   /** @return true 表示已加入列表; false 表示命中屏蔽规则被丢弃 */
   public static boolean addBoardTopic(Topic item, String boardName) {
     if (item == null) return false;
-    if (BlockListManager.getInstance().isBlocked(item.getAuthor(), item.getTitle())) {
+    if (isTopicBlocked(item, boardName)) {
       return false;
     }
     // 必须把版面名写入topic：replySpannable按(boardEngName,topicID)查阅读进度快照，
@@ -54,6 +54,13 @@ public class TopicListContent {
   /** 判断帖子是否命中屏蔽规则（供加载全部页全局排序时用） */
   public static boolean isTopicBlocked(Topic item, String boardName) {
     if (item == null) return true;
-    return BlockListManager.getInstance().isBlocked(item.getAuthor(), item.getTitle());
+    if (BlockListManager.getInstance().isBlocked(item.getAuthor(), item.getTitle())) return true;
+    // 隐藏0回复帖子开关(默认关闭)，版面列表所有入口(addBoardTopic/全部页排序)统一过滤，
+    // 与排序方式无关
+    if (com.zfdang.zsmth_android.Settings.getInstance().isHideZeroReply()
+        && com.zfdang.zsmth_android.helpers.ReadProgressManager.replyCountOf(item) <= 0) {
+      return true;
+    }
+    return false;
   }
 }

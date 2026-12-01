@@ -56,6 +56,14 @@ public class WrapContentDraweeView extends SimpleDraweeView {
   private Rect dst;
   private Paint paint;
   private ArrayList<Bitmap> bmps;
+  /** 当前正在加载的图片URI，供onFailure记录(每个view一次只加载一张) */
+  private String mCurrentImageUri = null;
+  /** 当前正在重试的URI + 已重试次数(最多5次) */
+  private String mRetryUri = null;
+  private int mRetryCount = 0;
+  /** 标记当前setImageURI调用来自重试(避免被setImageURI重置重试计数) */
+  private String mRetryForUri = null;
+  private static final int MAX_IMAGE_RETRY = 5;
 
   // we set a listener and update the view's aspect ratio depending on the loaded image
   private final ControllerListener listener = new BaseControllerListener<ImageInfo>() {
@@ -68,6 +76,33 @@ public class WrapContentDraweeView extends SimpleDraweeView {
         return;
       }
       updateViewSize(imageInfo);
+    }
+
+    @Override public void onFailure(String id, Throwable throwable) {
+      // 图片加载失败写入本地日志：记录最终请求的URL和失败原因
+      String failedUrl = mCurrentImageUri;
+      com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageLoad", "FAIL",
+          com.zfdang.zsmth_android.helpers.DiagLogger.FAIL,
+          "url=" + failedUrl + " | id=" + id + " | " + throwable);
+      // 附件图(/nForum/att/)失败多为服务端偶发返回HTML，最多重试5次
+      if (failedUrl != null && failedUrl.contains("/nForum/att/")) {
+        int count = failedUrl.equals(mRetryUri) ? mRetryCount + 1 : 1;
+        if (count <= MAX_IMAGE_RETRY) {
+          mRetryUri = failedUrl;
+          mRetryCount = count;
+          com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageLoad", "RETRY",
+              com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+              "url=" + failedUrl + " | attempt=" + count + "/" + MAX_IMAGE_RETRY);
+          postDelayed(() -> {
+            mRetryForUri = failedUrl; // 标记本次setImageURI是重试，不清重试计数
+            setImageURI(Uri.parse(failedUrl));
+          }, 500);
+        } else {
+          com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageLoad", "RETRY_GIVEUP",
+              com.zfdang.zsmth_android.helpers.DiagLogger.FAIL,
+              "url=" + failedUrl + " | gave up after " + MAX_IMAGE_RETRY + " retries");
+        }
+      }
     }
   };
 
@@ -132,6 +167,14 @@ public class WrapContentDraweeView extends SimpleDraweeView {
   }
 
   @Override public void setImageURI(Uri uri, Object callerContext) {
+    String current = uri == null ? null : uri.toString();
+    // 新的外部加载(非重试)清掉重试记录，让同一URL下次能再重试一次
+    if (mRetryForUri == null || !mRetryForUri.equals(current)) {
+      mRetryUri = null;
+      mRetryCount = 0;
+    }
+    mRetryForUri = null;
+    mCurrentImageUri = current;
     // http://frescolib.org/docs/modifying-image.html
     // this post process will do two things: 1. resize if image width is too large; 2. split if image height is too large
     Postprocessor postProcessor = new BasePostprocessor() {

@@ -72,6 +72,8 @@ public class FeedFragment extends Fragment {
   private TextView mEmptyHint;
   private FeedAdapter mAdapter;
   private boolean mLoading = false;
+  /** 排序切换时若正在加载，排队等当前加载完成后补一次强制刷新 */
+  private boolean mPendingForceRefresh = false;
   private String mDisplayedSignature = "";
   /** 当前列表实际使用的排序方式，用于判断缓存是否还能直接复用 */
   private int mAppliedSortMode = -1;
@@ -206,6 +208,8 @@ public class FeedFragment extends Fragment {
 
   private void loadFeed(boolean force) {
     if (mLoading) {
+      // 主动刷新(force=true)被进行中的自动加载挡住 → 排队，加载完成后补刷一次
+      if (force) mPendingForceRefresh = true;
       finishRefresh();
       return;
     }
@@ -299,6 +303,11 @@ public class FeedFragment extends Fragment {
                   // 所以要在这里手动套用同一套作者/关键词屏蔽规则
                   if (topic != null && !BlockListManager.getInstance()
                       .isBlocked(topic.getAuthor(), topic.getTitle())) {
+                    // 隐藏0回复帖子开关(默认关闭)，与排序方式无关
+                    if (Settings.getInstance().isHideZeroReply()
+                        && com.zfdang.zsmth_android.helpers.ReadProgressManager.replyCountOf(topic) <= 0) {
+                      continue;
+                    }
                     merged.add(topic);
                   }
                 }
@@ -316,11 +325,14 @@ public class FeedFragment extends Fragment {
             if (mAdapter != null) {
               mAdapter.notifyDataSetChanged();
             }
-            // 只有主动刷新(双击信息流/下拉/刷新按钮)才滚到顶，避免新排到顶部的帖子超出窗口上边缘。
-            // 首次进入(force=false)不滚，保留浏览位置。
+            // 网络分支是整表重抓+重排(FEED_TOPICS.clear+addAll)，旧滚动位置已失效，
+            // 无论 force 与否都必须滚回顶部(缓存分支才保留浏览位置)。
+            // scrollToPositionWithOffset(0,0) 比 scrollToPosition(0) 更可靠地严格对齐视口顶部。
             // post 到下一帧，等 notifyDataSetChanged 的布局完成后再滚，确保位置生效。
-            if (force && mRecyclerView != null) {
-              mRecyclerView.post(() -> mRecyclerView.scrollToPosition(0));
+            if (mRecyclerView != null && mRecyclerView.getLayoutManager()
+                instanceof androidx.recyclerview.widget.LinearLayoutManager) {
+              mRecyclerView.post(() -> ((androidx.recyclerview.widget.LinearLayoutManager)
+                  mRecyclerView.getLayoutManager()).scrollToPositionWithOffset(0, 0));
             }
             if (merged.isEmpty()) {
               showEmpty("所选版面暂时没有取到内容，下拉可以重试");
@@ -328,6 +340,11 @@ public class FeedFragment extends Fragment {
               hideEmpty();
             }
             finishRefresh();
+            // 排序切换等主动刷新曾被挡住：当前加载已完成，补做一次强制刷新
+            if (mPendingForceRefresh) {
+              mPendingForceRefresh = false;
+              loadFeed(true);
+            }
           }
         }, new Consumer<Throwable>() {
           @Override public void accept(Throwable throwable) {
@@ -340,6 +357,10 @@ public class FeedFragment extends Fragment {
             Log.e(TAG, "loadFeed: " + Log.getStackTraceString(throwable));
             showEmpty("信息流加载失败，下拉可以重试");
             finishRefresh();
+            if (mPendingForceRefresh) {
+              mPendingForceRefresh = false;
+              loadFeed(true);
+            }
           }
         });
   }
