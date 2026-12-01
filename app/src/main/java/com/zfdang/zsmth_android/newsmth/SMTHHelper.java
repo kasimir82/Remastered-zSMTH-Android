@@ -207,6 +207,28 @@ public class SMTHHelper {
       @Override
       public Response intercept(Chain chain) throws IOException {
         Response originalResponse = chain.proceed(chain.request());
+        // 诊断：附件图片请求记录服务端实际返回的Content-Type和正文头部字节，
+        // 用于排查"curl能拿到JPEG但app报unknown image format"
+        String reqUrl = chain.request().url().toString();
+        if (reqUrl.contains("/nForum/att/")) {
+          try {
+            String ct = originalResponse.header("Content-Type");
+            String enc = originalResponse.header("Content-Encoding");
+            long len = originalResponse.body().contentLength();
+            okio.BufferedSource peek = originalResponse.peekBody(64).source();
+            byte[] head = peek.readByteArray();
+            StringBuilder hex = new StringBuilder();
+            for (byte b : head) hex.append(String.format("%02x", b));
+            com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageResp", "ATT_RESPONSE",
+                com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+                "url=" + reqUrl + " | HTTP=" + originalResponse.code()
+                    + " | CT=" + ct + " | ENC=" + enc + " | len=" + len
+                    + " | head=" + hex);
+          } catch (Throwable t) {
+            com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageResp", "ATT_RESPONSE_FAIL",
+                com.zfdang.zsmth_android.helpers.DiagLogger.FAIL, "url=" + reqUrl + " | " + t);
+          }
+        }
         // if (originalResponse.isSuccessful() &&
         // originalResponse.body().toString().contains("您未登录,请登录后继续操作")) {
         if (originalResponse.isSuccessful() && originalResponse.body().contentLength() > 4096) {

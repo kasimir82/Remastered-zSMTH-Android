@@ -86,14 +86,16 @@ public class WrapContentDraweeView extends SimpleDraweeView {
           "url=" + failedUrl + " | id=" + id + " | " + throwable);
       // 附件图(/nForum/att/)失败多为服务端偶发返回HTML，最多重试5次
       if (failedUrl != null && failedUrl.contains("/nForum/att/")) {
-        int count = failedUrl.equals(mRetryUri) ? mRetryCount + 1 : 1;
+        // URL每次重试都加随机参数(缓存bust)，不能用URL相等判断次数；
+        // mRetryCount在外部新加载时已清零，直接累加即可
+        int count = mRetryCount + 1;
         if (count <= MAX_IMAGE_RETRY) {
-          mRetryUri = failedUrl;
           mRetryCount = count;
           com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageLoad", "RETRY",
               com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
               "url=" + failedUrl + " | attempt=" + count + "/" + MAX_IMAGE_RETRY);
           postDelayed(() -> {
+            // URL保持不变(加query会让服务端当首次请求返回HTML)，靠disableDiskCache绕缓存
             mRetryForUri = failedUrl; // 标记本次setImageURI是重试，不清重试计数
             setImageURI(Uri.parse(failedUrl));
           }, 500);
@@ -168,8 +170,10 @@ public class WrapContentDraweeView extends SimpleDraweeView {
 
   @Override public void setImageURI(Uri uri, Object callerContext) {
     String current = uri == null ? null : uri.toString();
+    // 本次是否为失败重试：重试要绕过磁盘缓存，避免反复读到坏缓存里的HTML
+    final boolean isRetry = mRetryForUri != null && mRetryForUri.equals(current);
     // 新的外部加载(非重试)清掉重试记录，让同一URL下次能再重试一次
-    if (mRetryForUri == null || !mRetryForUri.equals(current)) {
+    if (!isRetry) {
       mRetryUri = null;
       mRetryCount = 0;
     }
@@ -237,10 +241,18 @@ public class WrapContentDraweeView extends SimpleDraweeView {
       }
     };
 
-    ImageRequest request = ImageRequestBuilder.newBuilderWithSource(uri).setAutoRotateEnabled(true)
+    ImageRequestBuilder requestBuilder = ImageRequestBuilder.newBuilderWithSource(uri).setAutoRotateEnabled(true)
         // this will reduce image's size if it's wider than screen width
                         .setResizeOptions(new ResizeOptions(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE))
-        .setPostprocessor(postProcessor).build();
+        .setPostprocessor(postProcessor);
+    if (isRetry) {
+      // 重试：禁用Fresco磁盘缓存(Fresco3.9正确API是disableDiskCache)，
+      // 强制重新走网络但不改URL(加query会被服务端当成首次请求返回HTML)
+      requestBuilder.disableDiskCache();
+      com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageLoad", "NO_DISK_CACHE",
+          com.zfdang.zsmth_android.helpers.DiagLogger.PASS, "url=" + current);
+    }
+    ImageRequest request = requestBuilder.build();
 
     DraweeController controller = ((PipelineDraweeControllerBuilder) getControllerBuilder()).setImageRequest(request)
         .setControllerListener(listener)
