@@ -266,6 +266,13 @@ public final class WebviewCookieHandler implements CookieJar {
         // 带了新 KEY 仍被回 guest → 服务端问题；带的就是 guest → 客户端 cookie 被覆盖了。
         logOutgoingUtmp(urlString, cookiesString);
 
+        // 深入定位：附件图片请求记录实际带出的完整Cookie头，确认是否真的带了会话
+        if (urlString.contains("/nForum/att/")) {
+            com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageCookie", "ATT_REQ",
+                com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+                "url=" + urlString + " | cookies=" + (cookiesString == null ? "NULL" : cookiesString));
+        }
+
         if (cookiesString != null && !cookiesString.isEmpty()) {
           //We can split on the ';' char as the cookie manager only returns cookies
           //that match the url and haven't expired, so the cookie attributes aren't included

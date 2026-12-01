@@ -118,14 +118,28 @@ public class QuoteTextHelper {
       if (localY < 0 || localY > tv.getHeight()) continue;
       android.text.Layout layout = tv.getLayout();
       if (layout == null || localY >= layout.getHeight()) continue;
-      try {
-        int line = layout.getLineForVertical((int) localY);
-        int charIndex = layout.getOffsetForHorizontal(line, Math.max(0, localX));
-        if (charIndex <= 0) {
+      // 扩展三角的点击响应范围：三角 ImageSpan 宽度 w = textSize*1.1，
+      // 命中矩形 = [左边界 - w*10%, 三角右边界 + w*80%]，纵向覆盖整个 TextView。
+      // 原来只认 charIndex<=0（三角那个字符本身），太难点中。
+      // 只在折叠态用扩展矩形：展开态显示全文，点正文首字不应误收起。
+      if (isQuoteCollapsed(tv)) {
+        float triangleWidth = tv.getTextSize() * 1.1f;
+        float lineLeft = 0f;
+        try {
+          lineLeft = layout.getLineLeft(0);
+        } catch (IndexOutOfBoundsException ignore) {}
+        float hitLeft = lineLeft - triangleWidth * 0.1f;
+        float hitRight = lineLeft + triangleWidth * 1.8f; // 三角宽 + 右边80%
+        if (localX >= hitLeft && localX <= hitRight) {
           return toggleQuote(tv);
         }
-      } catch (IndexOutOfBoundsException e) {
-        continue;
+      } else {
+        // 展开态：保持原逻辑，点第一行第一个字符才收起
+        try {
+          int line = layout.getLineForVertical((int) localY);
+          int charIndex = layout.getOffsetForHorizontal(line, Math.max(0, localX));
+          if (charIndex <= 0) return toggleQuote(tv);
+        } catch (IndexOutOfBoundsException ignore) {}
       }
     }
     return false;

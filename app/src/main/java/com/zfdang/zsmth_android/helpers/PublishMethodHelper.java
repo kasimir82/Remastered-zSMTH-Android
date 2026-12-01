@@ -95,14 +95,14 @@ public final class PublishMethodHelper {
    * 做法：
    *  - 按每列 maxCharsPerColumn 个字把文本分成若干列
    *  - 最左列是原文开头；纯文本从左到右输出时列序与原文一致（原文开头的列放每行最前/视觉最左）
-   *  - 每行用「丨」/「｜」随机混用的全角竖线作为格子间分隔符，两端不加
+   *  - 每行用英文空格作为格子间分隔符，两端不加
    *
    * 例：原文 "床前明月光疑是地上霜"，每列5字 →
-   *   床丨疑
-   *   前丨是
-   *   明丨地
-   *   月丨上
-   *   光丨霜
+   *   床 疑
+   *   前 是
+   *   明 地
+   *   月 上
+   *   光 霜
    * （竖着从左往右读：左列 床前明月光，右列 疑是地上霜）
    */
   public static String toVerticalPoem(String text, int maxCharsPerColumn) {
@@ -133,11 +133,8 @@ public final class PublishMethodHelper {
     for (String col : columns) maxRows = Math.max(maxRows, col.length());
 
     StringBuilder out = new StringBuilder();
-    // 格子分隔符：随机混用汉字笔画「丨」(U+4E28) 与全角竖线「｜」(U+FF5C)，
-    // 两者都是全角等宽，混用后列仍严格对齐；不同码位可干扰基于固定字符匹配的检测。
-    // 用 text.hashCode() 播种：同一文本多次生成结果一致(避免预览与实际发布文本不同)。
-    final char[] CELLS = {'丨', '｜'};
-    java.util.Random cellRandom = new java.util.Random(chars.hashCode());
+    // 格子分隔符：英文半角空格(U+0020)。原来用「丨」/「｜」随机混用，现改为纯空格。
+    final char CELL = ' ';
     for (int row = 0; row < maxRows; row++) {
       List<String> rowCells = new ArrayList<>();
       // 现代顺序：从左上角开始，列从左往右。最左列是原文开头(cols[0])。
@@ -151,9 +148,9 @@ public final class PublishMethodHelper {
         rowCells.remove(rowCells.size() - 1);
       }
       if (rowCells.isEmpty()) continue;
-      // 只在格子之间放分隔符，左右两端不加；每个位置独立随机选一种竖线
+      // 只在格子之间放分隔符，左右两端不加
       for (int i = 0; i < rowCells.size(); i++) {
-        if (i > 0) out.append(CELLS[cellRandom.nextInt(CELLS.length)]);
+        if (i > 0) out.append(CELL);
         out.append(rowCells.get(i));
       }
       if (row < maxRows - 1) out.append("\n");
@@ -514,12 +511,14 @@ public final class PublishMethodHelper {
    */
   public static String randomInsertSymbols(String text) {
     if (text == null || text.isEmpty()) return text;
+    // 用户输入正文里的空格统一替换为英文逗号(仅正文，引用块在调用前已被省略替换)
+    String source = text.replace(' ', ',');
     java.util.Random random = new java.util.Random(); // 真随机，每次结果不同
     StringBuilder sb = new StringBuilder();
-    for (int i = 0; i < text.length(); i++) {
-      char c = text.charAt(i);
+    for (int i = 0; i < source.length(); i++) {
+      char c = source.charAt(i);
       sb.append(c);
-      if (i + 1 < text.length() && shouldInsertBetween(c, text.charAt(i + 1))) {
+      if (i + 1 < source.length() && shouldInsertBetween(c, source.charAt(i + 1))) {
         char sym = RANDOM_SYMBOLS[random.nextInt(RANDOM_SYMBOLS.length)];
         sb.append(sym); // 统一只插 1 个符号
       }
@@ -569,7 +568,7 @@ public final class PublishMethodHelper {
 
   /**
    * 竖排文本生成（不再插入下划线填充）。
-   * 之前会在字间插入全角下划线试图打断敏感词，但实际无用（竖排的丨格子本身已隔开字符），
+   * 之前会在字间插入全角下划线试图打断敏感词，但实际无用（竖排的空格格子本身已隔开字符），
    * 反而让文本变长难读，故去掉。保留原方法名以免改动调用点。
    *
    * 行数优先策略：从 2 行高度起步，每行最多 7 个纯字符(加分隔符共13字符)；

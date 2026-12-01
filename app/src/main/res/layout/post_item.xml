@@ -40,8 +40,6 @@
           android:textColor="#E53935"
           android:textSize="@dimen/zsmth_font_size_small"
           android:textStyle="bold"
-          android:clickable="true"
-          android:focusable="true"
           />
 
       <TextView

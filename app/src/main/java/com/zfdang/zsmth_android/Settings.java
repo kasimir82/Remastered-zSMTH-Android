@@ -228,6 +228,22 @@ public class Settings {
     }
   }
 
+  // 隐藏所有0回复帖子(信息流+版面列表)，默认关闭
+  private static final String HIDE_ZERO_REPLY = "hide_zero_reply";
+  private boolean mHideZeroReply;
+
+  public boolean isHideZeroReply() {
+    return mHideZeroReply;
+  }
+
+  public void setHideZeroReply(boolean value) {
+    if (this.mHideZeroReply != value) {
+      this.mHideZeroReply = value;
+      mEditor.putBoolean(HIDE_ZERO_REPLY, value);
+      mEditor.commit();
+    }
+  }
+
   // show sticky topics or not
   private static final String SHOW_STICKY_TOPIC = "show_sticky_topic";
   private boolean mShowSticky;
@@ -635,6 +651,7 @@ public class Settings {
     mEditor = mPreference.edit();
 
     // load all values from preference to variables
+    mHideZeroReply = mPreference.getBoolean(HIDE_ZERO_REPLY, false); // 默认关闭
     mShowSticky = mPreference.getBoolean(SHOW_STICKY_TOPIC, false);
     mUsername = mPreference.getString(USERNAME_KEY, "");
     mPassword = mPreference.getString(PASSWORD_KEY, "");

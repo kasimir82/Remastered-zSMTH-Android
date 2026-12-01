@@ -143,6 +143,8 @@ public class MineFragment extends Fragment {
     if (settings.isPageTurnVibrate()) {
       items.add(MineItem.row("vibrate_ms", R.drawable.ic_mine_volume, "翻页震动时长", settings.getPageTurnVibrateMs() + " 毫秒"));
     }
+    items.add(MineItem.toggle("hide_zero_reply", R.drawable.ic_mine_home,
+        "隐藏所有0回复帖子", "信息流与版面列表", settings.isHideZeroReply()));
     // 「隐藏置顶」= 不显示置顶帖；与 isShowSticky 相反，默认开启(即默认隐藏置顶)
     items.add(MineItem.toggle("hide_sticky", R.drawable.ic_mine_star, "隐藏置顶帖", null, !settings.isShowSticky()));
     items.add(MineItem.toggle("board_master", R.drawable.ic_mine_shield, "版主专用功能", null, settings.isBoardMasterOnly()));
@@ -454,6 +456,9 @@ public class MineFragment extends Fragment {
         break;
       case "vibrate":
         settings.setPageTurnVibrate(value);
+        break;
+      case "hide_zero_reply":
+        settings.setHideZeroReply(value);
         break;
       case "hide_sticky":
         // value=true(隐藏置顶开启) → showSticky=false

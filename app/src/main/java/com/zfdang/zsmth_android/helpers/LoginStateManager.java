@@ -74,6 +74,8 @@ public final class LoginStateManager {
         com.zfdang.zsmth_android.WebviewCookieHandler.onLoginSuccessProtect();
         // 丢弃旧会话下抓的信息流缓存(可能含"未登录"导致的空版面)，强制下次重抓
         com.zfdang.zsmth_android.FeedFragment.invalidateCache();
+        // 清除OkHttp帖子缓存，避免旧会话的"未登录"页面被新会话复用
+        PostCacheCleaner.clearAsync("login success: " + userId);
         Log.i(TAG, "onLoginSuccess -> LOGGED_IN, " + userId);
         DiagLogger.log("LoginState", "LOGIN_SUCCESS", DiagLogger.PASS, "userId=" + userId);
     }
@@ -100,6 +102,8 @@ public final class LoginStateManager {
         clearActiveUser();
         // 注销：清除保护锁，让服务端下发的guest三件套能正常写入
         com.zfdang.zsmth_android.WebviewCookieHandler.clearLoginProtect();
+        // 清除OkHttp帖子缓存，避免已登录会话内容残留给下一个用户
+        PostCacheCleaner.clearAsync("user logout");
         Log.i(TAG, "onUserLogout -> USER_LOGGED_OUT (auto login disabled)");
         DiagLogger.log("LoginState", "USER_LOGOUT", DiagLogger.PASS, "auto login disabled");
     }
