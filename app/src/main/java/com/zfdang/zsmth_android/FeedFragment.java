@@ -78,12 +78,16 @@ public class FeedFragment extends Fragment {
   /** 当前列表实际使用的排序方式，用于判断缓存是否还能直接复用 */
   private int mAppliedSortMode = -1;
 
+  /** 登录成功后待补刷标记：冷启动刷新期间重登时，旧刷新会写入不完整数据，需补刷一次 */
+  private static boolean sPendingReLoginRefresh = false;
+
   /** 登录成功时调用：丢弃旧会话下抓取的缓存，避免重登后仍显示空/脏数据 */
   public static void invalidateCache() {
     FEED_TOPICS.clear();
     sLastLoadTime = 0L;
     sCachedSignature = "";
-    Log.d(TAG, "invalidateCache: feed cache cleared after login");
+    sPendingReLoginRefresh = true; // 标记需在新会话下补刷一次信息流
+    Log.d(TAG, "invalidateCache: feed cache cleared after login, pending re-login refresh");
   }
 
   @Override public void onCreate(Bundle savedInstanceState) {
@@ -212,6 +216,12 @@ public class FeedFragment extends Fragment {
       if (force) mPendingForceRefresh = true;
       finishRefresh();
       return;
+    }
+    // 登录成功后进来(如冷启动门禁放行)：消费补刷标记，本次就当强制刷新，重新抓新会话数据
+    if (sPendingReLoginRefresh) {
+      sPendingReLoginRefresh = false;
+      force = true;
+      Log.d(TAG, "loadFeed: consuming pending re-login refresh -> force=true");
     }
 
     final List<Board> boards = FeedConfig.getInstance().getBoards();
@@ -344,6 +354,11 @@ public class FeedFragment extends Fragment {
             if (mPendingForceRefresh) {
               mPendingForceRefresh = false;
               loadFeed(true);
+            } else if (sPendingReLoginRefresh) {
+              // 本次刷新期间发生了重新登录：刚写入的缓存来自旧会话，立即用新会话补刷
+              sPendingReLoginRefresh = false;
+              Log.d(TAG, "loadFeed: re-login happened during refresh -> reload with new session");
+              loadFeed(true);
             }
           }
         }, new Consumer<Throwable>() {
@@ -359,6 +374,10 @@ public class FeedFragment extends Fragment {
             finishRefresh();
             if (mPendingForceRefresh) {
               mPendingForceRefresh = false;
+              loadFeed(true);
+            } else if (sPendingReLoginRefresh) {
+              sPendingReLoginRefresh = false;
+              Log.d(TAG, "loadFeed: re-login happened during failed refresh -> reload");
               loadFeed(true);
             }
           }
