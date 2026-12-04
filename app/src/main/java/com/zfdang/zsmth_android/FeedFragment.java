@@ -61,7 +61,7 @@ public class FeedFragment extends Fragment {
   private static String sCachedSignature = "";
   private static final long CACHE_TTL = 10 * 60 * 1000L;
   /** 信息流并发抓取的版数：4路并发 + 期间UTMP写保护(见WebviewCookieHandler) */
-  private static final int MAX_CONCURRENCY = 4;
+  private static final int MAX_CONCURRENCY = 2; // 降到2路并发，避免频繁请求被站方封IP
   /** 单个版面智能预读的页数上限 */
   private static final int FEED_SMART_LOAD_MAX_PAGES = 50;
   /** 智能预读的时间范围：最近 N 天（今天=0），超出即停止加载 */
@@ -271,7 +271,7 @@ public class FeedFragment extends Fragment {
       mProgressToast.show();
     }
 
-    // 4路并发抓取：仅刷新期间拦服务端guest cookie(防并发写乱)，结束后放行
+    // 2路并发抓取(降低请求频率防封IP)：仅刷新期间拦服务端guest cookie，结束后放行
     com.zfdang.zsmth_android.WebviewCookieHandler.setBlockGuestDuringFeed(true);
     Observable.fromIterable(boards)
         .flatMap(new Function<Board, ObservableSource<List<Topic>>>() {
