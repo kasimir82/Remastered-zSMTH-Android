@@ -115,6 +115,10 @@ public class PostListActivity extends SMTHBaseActivity
   private TextView mTitle = null;
 
   public int mCurrentPageNo = 1;
+  /** 已加载页范围边界：向上prepend改first，向下append改last。
+   *  双向加载不能只用mCurrentPageNo判断"还有没有上一页/下一页"，否则边界错位导致乱序/崩溃 */
+  private int mFirstLoadedPage = 1;
+  private int mLastLoadedPage = 1;
   private String mFilterUser = null;
   /** 结束标记高度校准的防重入标记（滚动停止时校准，避免改高度触发布局循环） */
   private boolean mEndMarkerAdjusting = false;
@@ -263,7 +267,7 @@ public class PostListActivity extends SMTHBaseActivity
       @Override
       public void onRefresh(RefreshLayout refreshLayout) {
         // 只有第1页才是真正的下拉刷新；其它页下拉=向上补全上一页楼层
-        if (mCurrentPageNo > 1) {
+        if (mFirstLoadedPage > 1) {
           if (!loadPrevPagePrepend()) {
             // 已在加载中/无更多上一页：结束刷新动画，不空转
             refreshLayout.finishRefresh(100);
@@ -296,6 +300,14 @@ public class PostListActivity extends SMTHBaseActivity
         new DividerItemDecoration(this, LinearLayoutManager.VERTICAL, R.drawable.recyclerview_divider));
     linearLayoutManager = new WrapContentLinearLayoutManager(this);
     mRecyclerView.setLayoutManager(linearLayoutManager);
+    // 向上加载上一页是"头部插入"，默认 ItemAnimator 会把屏幕上已有 item 判为位移并播放平移动画，
+    // 视觉上整屏帖子往下搓一下。关掉 move/change 动画（保留 add 淡入，向下追加不受影响）。
+    androidx.recyclerview.widget.DefaultItemAnimator postAnimator =
+        new androidx.recyclerview.widget.DefaultItemAnimator();
+    postAnimator.setMoveDuration(0);
+    postAnimator.setChangeDuration(0);
+    postAnimator.setSupportsChangeAnimations(false);
+    mRecyclerView.setItemAnimator(postAnimator);
     mAdapter = new PostRecyclerViewAdapter(PostListContent.POSTS, this);
     mRecyclerView.setAdapter(mAdapter);
 
@@ -307,7 +319,7 @@ public class PostListActivity extends SMTHBaseActivity
         // 允许 dy==0：向上滚时 last 变小、remaining 变大，不会误触发。
         // 向上滚动到顶部：加载上一页并插到头部（与向下自动追加对称）
         if (dy < 0 && !mLoadingPrev && !mLoadingMore && mTopic != null
-            && mCurrentPageNo > 1 && !PostListContent.POSTS.isEmpty()
+            && mFirstLoadedPage > 1 && !PostListContent.POSTS.isEmpty()
             && mRefreshLayout != null && !mRefreshLayout.isRefreshing()) {
           int first = linearLayoutManager.findFirstVisibleItemPosition();
           // 距列表顶部不足5帖时提前预加载上一页(与向下"剩5帖追加"对称)，
@@ -323,7 +335,7 @@ public class PostListActivity extends SMTHBaseActivity
         int postCount = PostListContent.POSTS.size();
         int last = linearLayoutManager.findLastVisibleItemPosition();
         int remaining = postCount - 1 - last;
-        if (remaining <= 5 && mCurrentPageNo < mTopic.getTotalPageNo()) {
+        if (remaining <= 5 && mLastLoadedPage < mTopic.getTotalPageNo()) {
           loadNextPageAppend();
         }
       }
@@ -431,6 +443,8 @@ public class PostListActivity extends SMTHBaseActivity
     mLoadPrependMode = false;
     mPrevAnchorPostID = null;
     mPrependBatch.clear();
+    mFirstLoadedPage = mCurrentPageNo;
+    mLastLoadedPage = mCurrentPageNo;
     if (mAdapter != null) {
       mAdapter.setShowEndMarker(false);
     }
@@ -441,7 +455,7 @@ public class PostListActivity extends SMTHBaseActivity
 
   /** 向上加载上一页：插到列表头部，保持当前视线不掉到旧楼上 */
   private boolean loadPrevPagePrepend() {
-    if (mLoadingPrev || mLoadingMore || mTopic == null || mCurrentPageNo <= 1
+    if (mLoadingPrev || mLoadingMore || mTopic == null || mFirstLoadedPage <= 1
         || PostListContent.POSTS.isEmpty()) {
       return false;
     }
@@ -454,18 +468,20 @@ public class PostListActivity extends SMTHBaseActivity
     }
     mLoadingPrev = true;
     mLoadPrependMode = true;
-    mCurrentPageNo -= 1;
+    mFirstLoadedPage -= 1;
+    mCurrentPageNo = mFirstLoadedPage; // 抓这一页(标题会随之变，但数据边界正确)
     loadPostListByPages();
     return true;
   }
 
   /** 自动加载下一页：直接追加，不清空已有帖子 */
   private void loadNextPageAppend() {
-    if (mLoadingMore || mTopic == null || mCurrentPageNo >= mTopic.getTotalPageNo()) {
+    if (mLoadingMore || mTopic == null || mLastLoadedPage >= mTopic.getTotalPageNo()) {
       return;
     }
     mLoadingMore = true;
-    mCurrentPageNo += 1;
+    mLastLoadedPage += 1;
+    mCurrentPageNo = mLastLoadedPage; // 抓这一页
     loadPostListByPages();
   }
 
@@ -546,7 +562,7 @@ public class PostListActivity extends SMTHBaseActivity
               mPrevAnchorPostID = null;
             }
             // 恢复时若记录的页码已超出实际页数导致本页为空，回退到第 1 页重新加载
-            if (mRestoreFloor > 0 && !mRestoreDone && PostListContent.POSTS.isEmpty() && mCurrentPageNo > 1) {
+            if (mRestoreFloor > 0 && !mRestoreDone && PostListContent.POSTS.isEmpty() && mFirstLoadedPage > 1) {
               mCurrentPageNo = 1;
               mRestoreFloor = 0; // 放弃恢复，正常从头加载
               reloadPostListWithoutAlert();
@@ -574,7 +590,7 @@ public class PostListActivity extends SMTHBaseActivity
                   mCurrentPageNo = correctPage;
                   reloadPostListWithoutAlert();
                   return; // 重载后 onComplete 会再走一次恢复逻辑
-                } else if (mCurrentPageNo < mTopic.getTotalPageNo()) {
+                } else if (mLastLoadedPage < mTopic.getTotalPageNo()) {
                   // 页对了但仍找不到(黑名单过滤等)，继续追加下一页再找
                   loadNextPageAppend();
                 } else {
