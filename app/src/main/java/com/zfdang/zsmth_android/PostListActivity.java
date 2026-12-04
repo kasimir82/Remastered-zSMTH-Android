@@ -32,6 +32,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListAdapter;
 import android.widget.TextView;
+import android.widget.SeekBar;
 import android.widget.Toast;
 
 import androidx.appcompat.app.ActionBar;
@@ -112,7 +113,6 @@ public class PostListActivity extends SMTHBaseActivity
   public RecyclerView mRecyclerView = null;
   private PostRecyclerViewAdapter mAdapter = null;
   private TextView mTitle = null;
-  private EditText mPageNo = null;
 
   public int mCurrentPageNo = 1;
   private String mFilterUser = null;
@@ -243,8 +243,6 @@ public class PostListActivity extends SMTHBaseActivity
 
     mTitle = (TextView) findViewById(R.id.post_list_title);
     assert mTitle != null;
-    mPageNo = (EditText) findViewById(R.id.post_list_page_no);
-    assert mPageNo != null;
 
     // define swipe refresh function
     mRefreshLayout = (SmartRefreshLayout) findViewById(R.id.post_list_swipe_refresh_layout);
@@ -337,7 +335,7 @@ public class PostListActivity extends SMTHBaseActivity
     // set onClick Lisetner for page navigator buttons
     findViewById(R.id.post_list_first_page).setOnClickListener(this);
     findViewById(R.id.post_list_last_page).setOnClickListener(this);
-    findViewById(R.id.post_list_go_page).setOnClickListener(this);
+    findViewById(R.id.post_list_jump_page).setOnClickListener(this);
 
     // 翻页栏按底栏实测高度留边距（右侧快速导航箭头已移除）
     applyBottomNavSpacing();
@@ -476,7 +474,6 @@ public class PostListActivity extends SMTHBaseActivity
             }
             String title = String.format("[%d/%d] %s", mCurrentPageNo, mTopic.getTotalPageNo(), mTopic.getTitle());
             mTitle.setText(title);
-            mPageNo.setText(String.format("%d", mCurrentPageNo));
 
             // 已加载到最后一页 → 列表末尾显示「本贴结束」
             if (mAdapter != null) {
@@ -575,26 +572,8 @@ public class PostListActivity extends SMTHBaseActivity
           reloadPostList();
         }
         break;
-      case R.id.post_list_go_page:
-        int pageNo;
-        try {
-          pageNo = Integer.parseInt(mPageNo.getText().toString());
-          if (mCurrentPageNo == pageNo) {
-            Toast.makeText(PostListActivity.this, String.format("已在第%d页！", pageNo), Toast.LENGTH_SHORT).show();
-          } else if (pageNo >= 1 && pageNo <= mTopic.getTotalPageNo()) {
-            mCurrentPageNo = pageNo;
-            // turn off keyboard
-            mPageNo.clearFocus();
-            InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-            im.hideSoftInputFromWindow(mPageNo.getWindowToken(), 0);
-            // jump now
-            reloadPostList();
-          } else {
-            Toast.makeText(PostListActivity.this, "非法页码！", Toast.LENGTH_SHORT).show();
-          }
-        } catch (Exception e) {
-          Toast.makeText(PostListActivity.this, "非法输入！", Toast.LENGTH_SHORT).show();
-        }
+      case R.id.post_list_jump_page:
+        showJumpPageDialog();
         break;
     }
   }
@@ -757,6 +736,56 @@ public class PostListActivity extends SMTHBaseActivity
         return convertView;
       }
     };
+  }
+
+  /** 跳转页面对话框：底部弹出，SeekBar 选 1~totalPageNo，点跳转直接翻页 */
+  private void showJumpPageDialog() {
+    if (mTopic == null) {
+      Toast.makeText(this, "帖子信息未加载", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final int total = mTopic.getTotalPageNo();
+    if (total <= 1) {
+      Toast.makeText(this, "本贴只有1页", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    View view = getLayoutInflater().inflate(R.layout.dialog_jump_page, null);
+    final TextView label = view.findViewById(R.id.jump_page_label);
+    SeekBar seekBar = view.findViewById(R.id.jump_page_seekbar);
+    seekBar.setMax(total);         // 1~total(从0起，选0视为1)
+    seekBar.setProgress(mCurrentPageNo);
+    label.setText(String.format("第 %d 页 / 共 %d 页", mCurrentPageNo, total));
+    seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+      @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+        int p = Math.max(1, progress);
+        label.setText(String.format("第 %d 页 / 共 %d 页", p, total));
+      }
+      @Override public void onStartTrackingTouch(SeekBar sb) {}
+      @Override public void onStopTrackingTouch(SeekBar sb) {}
+    });
+
+    AlertDialog dialog = new AlertDialog.Builder(this, R.style.AppTheme_PopupOverlay)
+        .setView(view)
+        .create();
+    if (dialog.getWindow() != null) {
+      dialog.getWindow().setBackgroundDrawableResource(R.drawable.dialog_bottom_sheet_bg);
+      dialog.getWindow().setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+          android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+      dialog.getWindow().setGravity(android.view.Gravity.BOTTOM);
+    }
+    dialog.setCanceledOnTouchOutside(true);
+    dialog.setCancelable(true);
+    view.findViewById(R.id.jump_page_go).setOnClickListener(v -> {
+      int pageNo = Math.max(1, Math.min(total, seekBar.getProgress()));
+      dialog.dismiss();
+      if (pageNo == mCurrentPageNo) {
+        Toast.makeText(this, String.format("已在第%d页！", pageNo), Toast.LENGTH_SHORT).show();
+      } else {
+        mCurrentPageNo = pageNo;
+        reloadPostList();
+      }
+    });
+    dialog.show();
   }
 
   /**
