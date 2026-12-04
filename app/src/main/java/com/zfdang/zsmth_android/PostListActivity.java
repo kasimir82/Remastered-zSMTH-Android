@@ -121,6 +121,16 @@ public class PostListActivity extends SMTHBaseActivity
 
   /** 自动加载下一页时防止重复触发 */
   private boolean mLoadingMore = false;
+  /** 向上加载上一页进行中 */
+  private boolean mLoadingPrev = false;
+  /** 本次加载是向上prepend(插头部)还是普通追加 */
+  private boolean mLoadPrependMode = false;
+  /** prepend时记录的原顶部帖子postID，加载完滚回它保持视线 */
+  private String mPrevAnchorPostID = null;
+  /** prepend模式收集本页帖子(保持解析顺序)，onComplete时整批插头部 */
+  private java.util.List<Post> mPrependBatch = new java.util.ArrayList<Post>();
+  /** 跳转页面后：目标页加载完自动补上一页，方便立刻往上浏览 */
+  private boolean mPreloadPrevAfterJump = false;
 
   private Topic mTopic = null;
 
@@ -252,6 +262,14 @@ public class PostListActivity extends SMTHBaseActivity
     mRefreshLayout.setOnRefreshListener(new OnRefreshListener() {
       @Override
       public void onRefresh(RefreshLayout refreshLayout) {
+        // 只有第1页才是真正的下拉刷新；其它页下拉=向上补全上一页楼层
+        if (mCurrentPageNo > 1) {
+          if (!loadPrevPagePrepend()) {
+            // 已在加载中/无更多上一页：结束刷新动画，不空转
+            refreshLayout.finishRefresh(100);
+          }
+          return;
+        }
         // reload current page
         reloadPostListWithoutAlert();
       }
@@ -287,7 +305,18 @@ public class PostListActivity extends SMTHBaseActivity
         // 点按翻页用 scrollToPositionWithOffset 瞬间跳转，产生的 onScrolled dy=0；
         // 若只认 dy>0 会导致翻到页尾不自动加载下一页。这里只排除真正的向上滚动(dy<0)，
         // 允许 dy==0：向上滚时 last 变小、remaining 变大，不会误触发。
-        if (dy < 0 || mLoadingMore || mTopic == null || PostListContent.POSTS.isEmpty()) {
+        // 向上滚动到顶部：加载上一页并插到头部（与向下自动追加对称）
+        if (dy < 0 && !mLoadingPrev && !mLoadingMore && mTopic != null
+            && mCurrentPageNo > 1 && !PostListContent.POSTS.isEmpty()
+            && mRefreshLayout != null && !mRefreshLayout.isRefreshing()) {
+          int first = linearLayoutManager.findFirstVisibleItemPosition();
+          // 距列表顶部不足5帖时提前预加载上一页(与向下"剩5帖追加"对称)，
+          // 避免滚到顶才加载造成卡顿
+          if (first <= 5) {
+            loadPrevPagePrepend();
+          }
+        }
+        if (dy < 0 || mLoadingMore || mLoadingPrev || mTopic == null || PostListContent.POSTS.isEmpty()) {
           return;
         }
         // 用真实帖子数算剩余，不含末尾的「本贴结束」标记
@@ -398,12 +427,36 @@ public class PostListActivity extends SMTHBaseActivity
   public void reloadPostListWithoutAlert() {
     PostListContent.clear();
     mLoadingMore = false;
+    mLoadingPrev = false;
+    mLoadPrependMode = false;
+    mPrevAnchorPostID = null;
+    mPrependBatch.clear();
     if (mAdapter != null) {
       mAdapter.setShowEndMarker(false);
     }
     mRecyclerView.getAdapter().notifyDataSetChanged();
 
     loadPostListByPages();
+  }
+
+  /** 向上加载上一页：插到列表头部，保持当前视线不掉到旧楼上 */
+  private boolean loadPrevPagePrepend() {
+    if (mLoadingPrev || mLoadingMore || mTopic == null || mCurrentPageNo <= 1
+        || PostListContent.POSTS.isEmpty()) {
+      return false;
+    }
+    // 记录当前顶部可见帖子作为锚点，加载完滚回它
+    int first = Math.max(0, linearLayoutManager.findFirstVisibleItemPosition());
+    if (first < PostListContent.POSTS.size()) {
+      mPrevAnchorPostID = PostListContent.POSTS.get(first).getPostID();
+    } else {
+      mPrevAnchorPostID = null;
+    }
+    mLoadingPrev = true;
+    mLoadPrependMode = true;
+    mCurrentPageNo -= 1;
+    loadPostListByPages();
+    return true;
   }
 
   /** 自动加载下一页：直接追加，不清空已有帖子 */
@@ -444,7 +497,10 @@ public class PostListActivity extends SMTHBaseActivity
           @Override
           public void onNext(@NonNull Post post) {
             // Log.d(TAG, post.toString());
-            if (PostListContent.addItem(post)) {
+            if (mLoadPrependMode) {
+              // 向上加载：先收集到batch保持解析顺序，onComplete整批插头部(逐个add(0)会逆序)
+              mPrependBatch.add(post);
+            } else if (PostListContent.addItem(post)) {
               mRecyclerView.getAdapter().notifyItemInserted(PostListContent.POSTS.size() - 1);
             }
           }
@@ -452,6 +508,10 @@ public class PostListActivity extends SMTHBaseActivity
           @Override
           public void onError(@NonNull Throwable e) {
             mLoadingMore = false;
+            mLoadingPrev = false;
+            mLoadPrependMode = false;
+            mPrevAnchorPostID = null;
+            mPrependBatch.clear();
             clearLoadingHints();
             if (e instanceof com.zfdang.zsmth_android.newsmth.GuestReadVerificationException) {
               // 统一走 LoginRecoveryHelper：方案C(user_online=false直接弹框，true先静默重登)
@@ -465,6 +525,26 @@ public class PostListActivity extends SMTHBaseActivity
           @Override
           public void onComplete() {
             mLoadingMore = false;
+            if (mLoadPrependMode) {
+              mLoadingPrev = false;
+              mLoadPrependMode = false;
+              // 整页按原序插头部，一次通知范围插入
+              int inserted = PostListContent.addAllAtFront(mPrependBatch);
+              if (inserted > 0) {
+                mRecyclerView.getAdapter().notifyItemRangeInserted(0, inserted);
+              }
+              mPrependBatch.clear();
+              // 滚回原顶部帖子：头部插入后它的位置变了，保持视线不被新加载的旧楼拉走
+              if (mPrevAnchorPostID != null) {
+                for (int i = 0; i < PostListContent.POSTS.size(); i++) {
+                  if (mPrevAnchorPostID.equals(PostListContent.POSTS.get(i).getPostID())) {
+                    linearLayoutManager.scrollToPositionWithOffset(i, 0);
+                    break;
+                  }
+                }
+              }
+              mPrevAnchorPostID = null;
+            }
             // 恢复时若记录的页码已超出实际页数导致本页为空，回退到第 1 页重新加载
             if (mRestoreFloor > 0 && !mRestoreDone && PostListContent.POSTS.isEmpty() && mCurrentPageNo > 1) {
               mCurrentPageNo = 1;
@@ -505,6 +585,14 @@ public class PostListActivity extends SMTHBaseActivity
 
             // 点进帖子即算看过：第一次加载完成就落一条进度，列表 reply 数随之变蓝
             markAsReadOnEnter();
+
+            // 跳转页面后：目标页已加载完，自动补上一页(如跳第5页40楼→补35-39楼)
+            if (mPreloadPrevAfterJump) {
+              mPreloadPrevAfterJump = false;
+              if (mCurrentPageNo > 1) {
+                loadPrevPagePrepend();
+              }
+            }
 
             clearLoadingHints();
           }
@@ -782,6 +870,7 @@ public class PostListActivity extends SMTHBaseActivity
         Toast.makeText(this, String.format("已在第%d页！", pageNo), Toast.LENGTH_SHORT).show();
       } else {
         mCurrentPageNo = pageNo;
+        mPreloadPrevAfterJump = true; // 加载完自动补上一页
         reloadPostList();
       }
     });
