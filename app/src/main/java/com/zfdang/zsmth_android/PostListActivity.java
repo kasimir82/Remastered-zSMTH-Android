@@ -131,6 +131,8 @@ public class PostListActivity extends SMTHBaseActivity
   private boolean mLoadPrependMode = false;
   /** prepend时记录的原顶部帖子postID，加载完滚回它保持视线 */
   private String mPrevAnchorPostID = null;
+  /** 锚点在插入前的屏幕像素偏移：插入后按原偏移还原，避免整屏往下搓 */
+  private int mPrevAnchorOffset = 0;
   /** prepend模式收集本页帖子(保持解析顺序)，onComplete时整批插头部 */
   private java.util.List<Post> mPrependBatch = new java.util.ArrayList<Post>();
   /** 跳转页面后：目标页加载完自动补上一页，方便立刻往上浏览 */
@@ -442,6 +444,7 @@ public class PostListActivity extends SMTHBaseActivity
     mLoadingPrev = false;
     mLoadPrependMode = false;
     mPrevAnchorPostID = null;
+    mPrevAnchorOffset = 0;
     mPrependBatch.clear();
     mFirstLoadedPage = mCurrentPageNo;
     mLastLoadedPage = mCurrentPageNo;
@@ -459,13 +462,10 @@ public class PostListActivity extends SMTHBaseActivity
         || PostListContent.POSTS.isEmpty()) {
       return false;
     }
-    // 记录当前顶部可见帖子作为锚点，加载完滚回它
-    int first = Math.max(0, linearLayoutManager.findFirstVisibleItemPosition());
-    if (first < PostListContent.POSTS.size()) {
-      mPrevAnchorPostID = PostListContent.POSTS.get(first).getPostID();
-    } else {
-      mPrevAnchorPostID = null;
-    }
+    // 锚点不在发请求时记：网络往返期间用户还在滑，回来时原锚点已不是当前视线。
+    // 改为 onComplete 插入前一刻再取（连同像素偏移），见下方 prepend 分支。
+    mPrevAnchorPostID = null;
+    mPrevAnchorOffset = 0;
     mLoadingPrev = true;
     mLoadPrependMode = true;
     mFirstLoadedPage -= 1;
@@ -527,6 +527,7 @@ public class PostListActivity extends SMTHBaseActivity
             mLoadingPrev = false;
             mLoadPrependMode = false;
             mPrevAnchorPostID = null;
+            mPrevAnchorOffset = 0;
             mPrependBatch.clear();
             clearLoadingHints();
             if (e instanceof com.zfdang.zsmth_android.newsmth.GuestReadVerificationException) {
@@ -544,22 +545,33 @@ public class PostListActivity extends SMTHBaseActivity
             if (mLoadPrependMode) {
               mLoadingPrev = false;
               mLoadPrependMode = false;
+              // 插入前一刻才取锚点：发请求时记的锚点在网络往返期间已经不是当前视线了
+              int anchorIndex = linearLayoutManager.findFirstVisibleItemPosition();
+              if (anchorIndex >= 0 && anchorIndex < PostListContent.POSTS.size()) {
+                mPrevAnchorPostID = PostListContent.POSTS.get(anchorIndex).getPostID();
+                View anchorView = linearLayoutManager.findViewByPosition(anchorIndex);
+                mPrevAnchorOffset = anchorView != null ? anchorView.getTop() : 0;
+              } else {
+                mPrevAnchorPostID = null;
+                mPrevAnchorOffset = 0;
+              }
               // 整页按原序插头部，一次通知范围插入
               int inserted = PostListContent.addAllAtFront(mPrependBatch);
               if (inserted > 0) {
                 mRecyclerView.getAdapter().notifyItemRangeInserted(0, inserted);
               }
               mPrependBatch.clear();
-              // 滚回原顶部帖子：头部插入后它的位置变了，保持视线不被新加载的旧楼拉走
+              // 按插入前的像素偏移还原锚点，屏幕内容一个像素都不动
               if (mPrevAnchorPostID != null) {
                 for (int i = 0; i < PostListContent.POSTS.size(); i++) {
                   if (mPrevAnchorPostID.equals(PostListContent.POSTS.get(i).getPostID())) {
-                    linearLayoutManager.scrollToPositionWithOffset(i, 0);
+                    linearLayoutManager.scrollToPositionWithOffset(i, mPrevAnchorOffset);
                     break;
                   }
                 }
               }
               mPrevAnchorPostID = null;
+              mPrevAnchorOffset = 0;
             }
             // 恢复时若记录的页码已超出实际页数导致本页为空，回退到第 1 页重新加载
             if (mRestoreFloor > 0 && !mRestoreDone && PostListContent.POSTS.isEmpty() && mFirstLoadedPage > 1) {
