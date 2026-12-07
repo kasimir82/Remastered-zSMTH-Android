@@ -108,6 +108,9 @@ public class PostListActivity extends SMTHBaseActivity
   private static final int ACT_BAN_ID = 13;
   private static final int ACT_MARK_M = 14;
   private static final int ACT_TOPIC_READONLY = 15;
+  private static final int ACT_OPEN_POST_LINKS = 16;
+  /** 当前帖子提取出的链接（供选择菜单点击时取完整 URL） */
+  private java.util.List<String> mPostLinks = new java.util.ArrayList<String>();
 
   private static final String TAG = "PostListActivity";
   public RecyclerView mRecyclerView = null;
@@ -794,6 +797,8 @@ public class PostListActivity extends SMTHBaseActivity
     menuItemsArray.add(new PostActionAlertDialogItem(
         getString(R.string.post_view_in_browser), R.drawable.ic_open_in_browser_black_48dp, ACT_VIEW_IN_BROWSER));
     menuItemsArray.add(new PostActionAlertDialogItem(
+        getString(R.string.post_open_links), R.drawable.ic_link_black_48dp, ACT_OPEN_POST_LINKS));
+    menuItemsArray.add(new PostActionAlertDialogItem(
         getString(R.string.post_delete_post), R.drawable.ic_delete_black_48dp, ACT_DELETE_POST));
     menuItemsArray.add(new PostActionAlertDialogItem(
         getString(R.string.post_edit_post), R.drawable.ic_edit_black_48dp, ACT_EDIT_POST));
@@ -948,6 +953,98 @@ public class PostListActivity extends SMTHBaseActivity
     startActivityForResult(intent, ComposePostActivity.COMPOSE_ACTIVITY_REQUEST_CODE);
   }
 
+  /** 从帖子纯文本提取 http(s) 链接；源码里被换行拆开的长链接会尝试拼接回来 */
+  private static java.util.List<String> extractPostLinks(String raw) {
+    java.util.List<String> result = new java.util.ArrayList<String>();
+    if (TextUtils.isEmpty(raw)) return result;
+    // 只认 http/https 开头；中文标点、空白和常见引号都作为终止符
+    java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+        "https?://[^\\s<>\"'“”‘’，。；！？、）】》]+",
+        java.util.regex.Pattern.CASE_INSENSITIVE);
+    String[] lines = raw.split("\\r?\\n");
+    for (int i = 0; i < lines.length; i++) {
+      java.util.regex.Matcher m = pattern.matcher(lines[i]);
+      while (m.find()) {
+        String url = trimTrailingUrlPunct(m.group());
+        // 匹配延伸到行尾：若下一行是纯 URL 续行，拼上，避免显示/源码折行把网址截断
+        if (url.length() > 0 && m.end() >= lines[i].length()) {
+          for (int j = i + 1; j < lines.length; j++) {
+            String next = lines[j].trim();
+            if (!isUrlContinuation(url, next)) break;
+            url = trimTrailingUrlPunct(url + next);
+          }
+        }
+        if (url.length() > 0 && !result.contains(url)) result.add(url);
+      }
+    }
+    return result;
+  }
+
+  /** 去掉行尾常见的句子标点，防止把"链接。"里的句号算进网址 */
+  private static String trimTrailingUrlPunct(String url) {
+    String s = url;
+    while (s.length() > 12) {
+      char c = s.charAt(s.length() - 1);
+      if (c == '.' || c == ',' || c == ';' || c == ':' || c == '!' || c == '?'
+          || c == ')' || c == ']' || c == '}' || c == '>' || c == '"' || c == '\'' || c == '&') {
+        s = s.substring(0, s.length() - 1);
+      } else {
+        break;
+      }
+    }
+    return s;
+  }
+
+  /** 判断下一行是否是上一条 URL 被换行拆开的后半段（纯 URL 字符，且不含句子特征） */
+  private static boolean isUrlContinuation(String current, String next) {
+    if (next.isEmpty() || next.length() > 512) return false;
+    if (next.startsWith("--") || next.startsWith("※")
+        || next.regionMatches(true, 0, "http", 0, 4)) return false;
+    for (int k = 0; k < next.length(); k++) {
+      char c = next.charAt(k);
+      boolean urlChar = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9') || "/?:&=#._~%+@!$,;'()[]-".indexOf(c) >= 0;
+      if (!urlChar) return false;
+    }
+    char last = current.charAt(current.length() - 1);
+    char first = next.charAt(0);
+    return first == '/' || first == '?' || first == '&' || first == '#' || first == '='
+        || last == '/' || last == '?' || last == '=' || last == '&' || last == '.' || last == '-'
+        || next.contains("/") || next.contains(".") || next.contains("?") || next.contains("=");
+  }
+
+  /** 长按菜单「打开帖子中超链接」：列出本帖全部链接让用户选，打开的是完整 URL */
+  private void showPostLinksMenu(Post post) {
+    mPostLinks = extractPostLinks(post == null ? null : post.getRawContent());
+    com.zfdang.zsmth_android.helpers.DiagLogger.log("PostLinks", "FOUND",
+        com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+        "count=" + mPostLinks.size() + " urls=" + mPostLinks);
+    if (mPostLinks.isEmpty()) {
+      Toast.makeText(this, "本帖未找到 http/https 链接", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    PostActionAlertDialogItem[] items = new PostActionAlertDialogItem[mPostLinks.size()];
+    for (int i = 0; i < mPostLinks.size(); i++) {
+      String full = mPostLinks.get(i);
+      String label = full;
+      if (label.length() > 78) {
+        label = label.substring(0, 42) + "…" + label.substring(label.length() - 30);
+      }
+      items[i] = new PostActionAlertDialogItem((i + 1) + ". " + label,
+          R.drawable.ic_open_in_browser_black_48dp, i);
+    }
+    showBottomSheetMenu("打开帖子中的超链接", createMenuAdapter(items), (dlg, which) -> {
+      if (which < 0 || which >= mPostLinks.size()) return;
+      String url = mPostLinks.get(which);
+      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+      try {
+        startActivity(Intent.createChooser(intent, "打开链接"));
+      } catch (Throwable t) {
+        Toast.makeText(this, "无法打开链接：" + t.getMessage(), Toast.LENGTH_LONG).show();
+      }
+    });
+  }
+
   private void onPostPopupMenuItem(int position, int action) {
     if (position >= PostListContent.POSTS.size()) {
       Log.e(TAG, "onPostPopupMenuItem: " + "Invalid Post index" + position);
@@ -1040,6 +1137,8 @@ public class PostListActivity extends SMTHBaseActivity
       } else {
         Toast.makeText(this, "本帖未找到 IP 信息（可能不是本站发表的帖子）", Toast.LENGTH_SHORT).show();
       }
+    } else if (action == ACT_OPEN_POST_LINKS) {
+      showPostLinksMenu(post);
     } else if (action == ACT_DELETE_POST) {
       deletePost(post);
     } else if (action == ACT_EDIT_POST) {
