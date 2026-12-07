@@ -258,13 +258,54 @@ public final class PublishMethodHelper {
   }
 
   /**
-   * Captcha 风格图片（中度扭曲）：逐字符随机旋转/缩放 + 黑体楷体混排 + 干扰曲线 + 噪点，
-   * 每行最多 CAPTCHA_COLS 个中文字，JPEG quality=50 压缩。用于绕过站方图片文字识别。
+   * Captcha 风格图片：逐字符不同深色 + 网格波浪扭曲(非单纯旋转) + 轻微旋转/缩放 + 椒盐噪点，
+   * 不加干扰线；每行最多 CAPTCHA_COLS 字，JPEG quality=50。用于绕过站方图片文字识别。
    */
   private static final int CAPTCHA_COLS = 7;
   private static final int CAPTCHA_FONT = 44;
   private static final int CAPTCHA_PAD = 20;
   private static final int CAPTCHA_LINE_H = CAPTCHA_FONT + 26; // 与 Java 原型一致
+  private static final int CAPTCHA_CHAR_PAD = 8; // 单字离屏画布留白，给扭曲形变留空间
+
+  /**
+   * 单字波浪扭曲：先把字画到离屏 bitmap，再用 drawBitmapMesh 对网格顶点做逐行横向错位，
+   * 每个字的幅度/频率/相位/倾斜都不同，模拟参考图里字形被扭动、拉扯的效果（不是单纯旋转）。
+   */
+  private static Bitmap createWarpedCharBitmap(char c, Paint paint, float charW, Random rnd) {
+    int pad = CAPTCHA_CHAR_PAD;
+    int bw = (int) Math.ceil(charW) + pad * 2;
+    int bh = CAPTCHA_FONT + pad * 2;
+    Bitmap src = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+    Canvas sc = new Canvas(src);
+    sc.drawText(String.valueOf(c), pad, CAPTCHA_FONT + pad, paint);
+
+    final int cols = 6;
+    final int rows = 8;
+    float[] verts = new float[cols * rows * 2];
+    float amp = 2f + rnd.nextFloat() * 2f;       // 横向错位 2~4px（字距收紧后继续避免压字）
+    float freq = 1f + rnd.nextFloat() * 2f;      // 竖向 1~3 个波形周期
+    float phase = rnd.nextFloat() * 2f * (float) Math.PI;
+    float tilt = (rnd.nextFloat() * 2f - 1f) * 3f;
+    float phaseY = rnd.nextFloat() * 2f * (float) Math.PI;
+    for (int r = 0; r < rows; r++) {
+      float yn = r / (float) (rows - 1);
+      for (int col = 0; col < cols; col++) {
+        float xn = col / (float) (cols - 1);
+        float dx = tilt * yn
+            + amp * (float) Math.sin(yn * freq * 2f * (float) Math.PI + phase)
+                * (0.6f + 0.4f * xn);
+        float dy = 2.5f * (float) Math.sin(xn * 2f * (float) Math.PI + phaseY) * yn;
+        int idx = (r * cols + col) * 2;
+        verts[idx] = col * bw / (float) (cols - 1) + dx;
+        verts[idx + 1] = r * bh / (float) (rows - 1) + dy;
+      }
+    }
+    Bitmap out = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+    Canvas oc = new Canvas(out);
+    oc.drawBitmapMesh(src, cols - 1, rows - 1, verts, 0, null, 0, null);
+    src.recycle();
+    return out;
+  }
 
   public static ImageResult textToCaptchaImages(Context context, String text) {
     ImageResult result = new ImageResult();
@@ -288,13 +329,24 @@ public final class PublishMethodHelper {
 
     Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     paint.setTextSize(CAPTCHA_FONT);
-    // 统一用一种字体：混排 serif 会让部分字实际占宽>charW 导致重叠
-    Typeface font = Typeface.create("sans-serif", Typeface.NORMAL);
-    paint.setTypeface(font);
+    // 每个字随机挑一种字体；早期"混排重叠"的根因是拿统一字宽排版，这里改为逐字量实际宽度
+    Typeface[] fonts = new Typeface[] {
+        Typeface.create("sans-serif", Typeface.NORMAL),
+        Typeface.create("serif", Typeface.NORMAL),
+        Typeface.create("sans-serif", Typeface.BOLD),
+        Typeface.create("serif", Typeface.BOLD),
+        Typeface.create("monospace", Typeface.NORMAL)
+    };
+    float maxCharW = 0;
+    for (Typeface f : fonts) {
+      paint.setTypeface(f);
+      maxCharW = Math.max(maxCharW, paint.measureText("测"));
+    }
+    paint.setTypeface(fonts[0]);
 
-    float charW = paint.measureText("测");
-
-    int w = CAPTCHA_PAD * 2 + (int) (charW * CAPTCHA_COLS) + 12;
+    int w = CAPTCHA_PAD * 2
+        + (int) Math.ceil(maxCharW * 1.08f + 9f) * CAPTCHA_COLS
+        + CAPTCHA_CHAR_PAD * 2;
     int h = CAPTCHA_PAD * 2 + CAPTCHA_LINE_H * lines.size();
 
     File dir = new File(context.getCacheDir(), "attachments");
@@ -313,43 +365,36 @@ public final class PublishMethodHelper {
       float x = CAPTCHA_PAD;
       for (int i = 0; i < line.length(); i++) {
         char c = line.charAt(i);
-        float rot = (rnd.nextFloat() * 2 - 1) * 45f;      // ±45°(真机+原型对比后定稿)
+        // 逐字随机字体 + 按该字实际宽度排版，字距可以收紧也不会压字
+        paint.setTypeface(fonts[rnd.nextInt(fonts.length)]);
+        float cw = paint.measureText(String.valueOf(c));
+        if (cw <= 0) cw = maxCharW;
+        float rot = (rnd.nextFloat() * 2 - 1) * 10f;      // ±10°：轻微倾斜
         float scale = 1f + (rnd.nextFloat() * 2 - 1) * 0.12f;
         float dy = (rnd.nextFloat() * 2 - 1) * 4f;
 
-        // 用 canvas 原生 rotate/scale（绕字符中心），避免 Matrix.postXXX 与 AffineTransform 顺序差异导致错位
+        // 每个字用不同深色：HSV 取不同色相，明度压在 0.28~0.46(约 RGB 71~117)，
+        // 保证不是浅色；相邻字色相按序号错开，肉眼能分辨但整体仍像普通正文。
+        float hue = ((li * CAPTCHA_COLS + i) * 47f + rnd.nextFloat() * 20f) % 360f;
+        float sat = 0.5f + rnd.nextFloat() * 0.4f;
+        float val = 0.28f + rnd.nextFloat() * 0.18f;
+        paint.setColor(Color.HSVToColor(new float[] {hue, sat, val}));
+        // 先画出字符并做波浪扭曲，再叠加轻微的旋转/缩放
+        Bitmap glyph = createWarpedCharBitmap(c, paint, cw, rnd);
         canvas.save();
-        canvas.translate(x + charW / 2f, baselineY + dy);
+        canvas.translate(x + cw / 2f, baselineY + dy);
         canvas.rotate(rot);
         canvas.scale(scale, scale);
-        int shade = 20 + rnd.nextInt(40);
-        paint.setColor(Color.rgb(shade, shade, shade));
-        // 与原型一致：drawText 的 y 是基线，字画在其上方；x 左移半字宽使字符绕中心旋转
-        canvas.drawText(String.valueOf(c), -charW / 2f, 0, paint);
+        canvas.drawBitmap(glyph, -cw / 2f - CAPTCHA_CHAR_PAD,
+            -(CAPTCHA_FONT + CAPTCHA_CHAR_PAD), null);
         canvas.restore();
+        glyph.recycle();
 
-        x += charW * (0.95f + rnd.nextFloat() * 0.12f); // 与原型一致的字距波动
+        x += cw * 1.08f + 6f + rnd.nextFloat() * 3f; // 按本字实际宽度排版，字距更紧且仍不重叠
       }
     }
 
-    // 3 条二次贝塞尔干扰曲线
-    Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    linePaint.setStyle(Paint.Style.STROKE);
-    linePaint.setStrokeWidth(1.4f);
-    android.graphics.Path path = new android.graphics.Path();
-    // 8 条干扰线，颜色更深(alpha 200~235, 深灰到黑)
-    for (int i = 0; i < 8; i++) {
-      int y1 = rnd.nextInt(h), y2 = rnd.nextInt(h), yc = rnd.nextInt(h);
-      path.reset();
-      path.moveTo(CAPTCHA_PAD, y1);
-      path.quadTo(w / 2f, yc, w - CAPTCHA_PAD, y2);
-      int shade = rnd.nextInt(90); // 0~90 深灰
-      linePaint.setColor(Color.argb(200 + rnd.nextInt(36), shade, shade, shade));
-      canvas.drawPath(path, linePaint);
-    }
-
-    // 3000 个噪点，画成 2x2 小块(JPG Q10 会吃掉单像素)。
-    // 真机2x2块比本地原型单像素显黑得多，用中灰(RGB128)平衡视觉强度
+    // 噪点保留（3000 个 2x2 灰色小块）；干扰线按用户要求暂不加
     Paint noisePaint = new Paint();
     noisePaint.setColor(Color.GRAY);
     for (int i = 0; i < 3000; i++) {

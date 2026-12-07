@@ -48,6 +48,9 @@ public class SMTHApplication extends Application {
 
   public static final String NOTIFICATION_NEW_MAIL = "你有新邮件!";
   public static final String NOTIFICATION_NEW_AT = "你有新@!";
+
+  /** 测试代码开关：冷启动时生成 captcha 样例图到外部私有目录，验证完改回 false */
+  private static final boolean GENERATE_CAPTCHA_TEST_IMAGES = false;
   public static final String NOTIFICATION_NEW_REPLY = "你有新回复!";
   public static final String NOTIFICATION_NEW_LIKE = "你有新Like!";
   public static final String NOTIFICATION_LOGIN_LOST = "登录已过期！请重新登录...";
@@ -84,7 +87,8 @@ public class SMTHApplication extends Application {
     com.zfdang.zsmth_android.helpers.LoginThrottle.clearRestriction();
 
     // ===== TEMP CAPTCHA TEST: 真机验证长短分流出图，测完改回 false =====
-    if (false) {
+    // 测试代码：冷启动生成 4 张样例图到外部私有目录，adb pull 后直接看效果
+    if (GENERATE_CAPTCHA_TEST_IMAGES) {
       new Thread(() -> {
         String[] samples = {
             "短句测试",
