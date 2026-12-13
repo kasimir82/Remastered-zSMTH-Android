@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <item name="image_tag" type="id"/>
+  <!-- 可下载附件行 (Attachment)，手势层据此识别点击 -->
+  <item name="attachment_tag" type="id"/>
   <!-- 引文 TextView 的展开状态 (Boolean) -->
   <item name="quote_expanded" type="id"/>
   <!-- 引文原文 (Spanned) 与行数 (Integer)，供展开/收起使用 -->

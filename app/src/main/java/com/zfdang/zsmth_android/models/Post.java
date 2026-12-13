@@ -5,6 +5,7 @@ import android.text.TextUtils;
 import android.util.Log;
 
 import com.zfdang.zsmth_android.Settings;
+import com.zfdang.zsmth_android.helpers.DiagLogger;
 import com.zfdang.zsmth_android.helpers.StringUtils;
 import com.zfdang.zsmth_android.newsmth.SMTHHelper;
 
@@ -25,6 +26,8 @@ import org.jsoup.select.Elements;
  */
 public class Post {
   private static final String ATTACHMENT_MARK = "###ZSMTH_ATTACHMENT###";
+  // 可下载附件（mp4 等）占位符：正文里不再显示长 URL，改由附件图标行呈现
+  private static final String DOWNLOAD_MARK = "###ZSMTH_DOWNLOAD###";
   // 冒号开头的引文块用这个标记包起来，parseContentToSegments 会拆成可折叠的独立段
   private static final String QUOTE_MARK = "###ZSMTH_QUOTE###";
   // 来源/修改行用这个标记包起来，ContentSegment 里转成半号字体
@@ -44,6 +47,8 @@ public class Post {
 
   private List<Like> likes;
   private List<Attachment> attachFiles;
+  /** /nForum/att/ 下的非图片附件（mp4 等），与图片分开记录，按占位符插入段落 */
+  private List<Attachment> downloadFiles = new ArrayList<Attachment>();
 
   private String htmlContent; // likes are not included
   private String htmlContentAndLikes; // contents and likes are merged together
@@ -230,7 +235,21 @@ public class Post {
           // other attachment, add link for downloading
           String downloadURL = a.attr("href");
           downloadURL = SMTHHelper.preprocessSMTHImageURL(downloadURL);
-          if (downloadURL.contains("/nForum/att/")){
+          if (downloadURL.contains("/nForum/att/")) {
+            // mp4 等非图片附件：不再把 URL 塞成正文，改为占位符 + 可点击附件行
+            Attachment attach = new Attachment(downloadURL, downloadURL);
+            attach.setType(Attachment.ATTACHMENT_TYPE_DOWNLOADABLE);
+            String name = a.text() == null ? "" : a.text().trim();
+            if (name.isEmpty()) {
+              name = downloadURL.substring(downloadURL.lastIndexOf('/') + 1);
+            }
+            attach.setFileName(name);
+            attach.setSizeText(extractAttachmentSize(a));
+            DiagLogger.log("PostAttach", "FOUND", DiagLogger.PASS,
+                "file=" + name + " size=" + attach.getSizeText() + " url=" + downloadURL);
+            downloadFiles.add(attach);
+            a.html(DOWNLOAD_MARK + " ");
+          } else {
             a.append("<br>" + downloadURL);
           }
         }
@@ -243,6 +262,26 @@ public class Post {
     // http://stackoverflow.com/questions/18295881/android-textview-html-font-size-tag
     String formattedEscapedPlainText = TextUtils.htmlEncode(Html.fromHtml(content.html()).toString());
     this.htmlContent = this.parsePostPureContentFormat(formattedEscapedPlainText);
+  }
+
+  /** 从 <a> 之前的 HTML 里取「附件(787.8KB)」这类大小说明（previousSibling 常常只是空的文本节点） */
+  private static String extractAttachmentSize(Element a) {
+    String beforeHtml = "";
+    if (a.parent() != null) {
+      String parentHtml = a.parent().html();
+      int idx = parentHtml.indexOf(a.outerHtml());
+      beforeHtml = idx >= 0 ? parentHtml.substring(0, idx) : parentHtml;
+    } else if (a.previousSibling() != null) {
+      beforeHtml = a.previousSibling().toString();
+    }
+    String plain = Html.fromHtml(beforeHtml.replace("<br />", "\n").replace("<br>", "\n")).toString();
+    java.util.regex.Matcher m = Pattern.compile("附件\\s*[（(]([^）)]+)[）)]").matcher(plain);
+    String found = null;
+    while (m.find()) found = m.group(1);
+    String tail = plain.length() > 160 ? plain.substring(plain.length() - 160) : plain;
+    DiagLogger.log("PostAttach", "SIZE_PARSE", found == null ? DiagLogger.FAIL : DiagLogger.PASS,
+        "found=" + found + " tail=" + tail.replace("\n", "|"));
+    return found;
   }
 
   public void mergePureContentAndLikes(){
@@ -272,40 +311,49 @@ public class Post {
     }
     mSegments.clear();
 
-    if (attachFiles == null || attachFiles.size() == 0) {
+    boolean hasImages = attachFiles != null && !attachFiles.isEmpty();
+    if (!hasImages && downloadFiles.isEmpty()) {
       // no attachment, split quotes out so they can be collapsed
       addTextSegmentsSplittingQuotes(htmlContentAndLikes, true);
     } else {
-      // when there are attachments here, separate them one by one
-      String[] segments = htmlContentAndLikes.split(ATTACHMENT_MARK);
+      // 按图片/可下载附件两类占位符切分，保持原文顺序
+      String html = htmlContentAndLikes == null ? "" : htmlContentAndLikes;
+      java.util.regex.Pattern markPattern = java.util.regex.Pattern.compile(
+          "(" + java.util.regex.Pattern.quote(ATTACHMENT_MARK) + "|"
+              + java.util.regex.Pattern.quote(DOWNLOAD_MARK) + ")");
+      java.util.regex.Matcher matcher = markPattern.matcher(html);
+      List<String> texts = new ArrayList<String>();
+      List<String> marks = new ArrayList<String>();
+      int cursor = 0;
+      while (matcher.find()) {
+        texts.add(html.substring(cursor, matcher.start()));
+        marks.add(matcher.group());
+        cursor = matcher.end();
+      }
+      texts.add(html.substring(cursor));
 
-      // add segments and attachments together
-      int attachIndex = 0;
-      for (String segment : segments) {
-        //                Log.d("Splited Result:", String.format("{%s}", segment));
-        // add segment to results if it's not empty,
-        // MARK are seperated by several <br />, we should skip these seperated text
-        if (!StringUtils.isEmptyString(segment) || attachIndex == 0) {
-          // since we expect there will always be a textview before imageview
-          // even the first text segment is empty, we still add it
-          addTextSegmentsSplittingQuotes(segment, true);
+      int imageIndex = 0;
+      int downloadIndex = 0;
+      for (int i = 0; i < texts.size(); i++) {
+        if (!StringUtils.isEmptyString(texts.get(i)) || i == 0) {
+          addTextSegmentsSplittingQuotes(texts.get(i), true);
         }
-
-        // add next image attachment to results
-        if (attachFiles != null && attachIndex < attachFiles.size()) {
-          Attachment attach = attachFiles.get(attachIndex);
-          String imageURL = null;
-          if (Settings.getInstance().isLoadOriginalImage()) {
-            imageURL = attach.getOriginalImageSource();
-          } else {
-            imageURL = attach.getResizedImageSource();
-          }
+        if (i >= marks.size()) continue;
+        String mark = marks.get(i);
+        if (mark.equals(ATTACHMENT_MARK) && hasImages && imageIndex < attachFiles.size()) {
+          Attachment attach = attachFiles.get(imageIndex);
+          String imageURL = Settings.getInstance().isLoadOriginalImage()
+              ? attach.getOriginalImageSource() : attach.getResizedImageSource();
           ContentSegment img = new ContentSegment(ContentSegment.SEGMENT_IMAGE, imageURL);
-          img.setImgIndex(attachIndex);
+          img.setImgIndex(imageIndex);
           mSegments.add(img);
+          imageIndex++;
+        } else if (mark.equals(DOWNLOAD_MARK) && downloadIndex < downloadFiles.size()) {
+          ContentSegment dl = new ContentSegment(ContentSegment.SEGMENT_ATTACHMENT, "");
+          dl.setAttachment(downloadFiles.get(downloadIndex));
+          mSegments.add(dl);
+          downloadIndex++;
         }
-
-        attachIndex++;
       }
     }
 
@@ -340,6 +388,32 @@ public class Post {
     }
   }
 
+  /** 手机客户端(ismth 等)的来源行，如 http://m.mysmth.net·[FROM: 183.192.100.*] */
+  private static boolean isMobileClientSourceLine(String line) {
+    if (line == null) return false;
+    String s = line.trim();
+    if (!s.contains("·[FROM:")) return false;
+    return s.startsWith("http://m.mysmth.net") || s.startsWith("https://m.mysmth.net")
+        || s.startsWith("http://m.newsmth.net") || s.startsWith("https://m.newsmth.net")
+        || s.startsWith("http://www.mysmth.net") || s.startsWith("https://www.mysmth.net")
+        || s.startsWith("http://www.newsmth.net") || s.startsWith("https://www.newsmth.net")
+        || s.startsWith("http://mysmth.net") || s.startsWith("http://newsmth.net");
+  }
+
+  /** 来源/修改行统一转成小字灰色文本；去掉网址与"客户端"字样，保留 FROM/IP */
+  private static String formatSourceLine(String line, boolean isSource) {
+    String processed = line.replace("·", "")
+        .replace("http://www.mysmth.net", "").replace("http://www.newsmth.net", "")
+        .replace("http://m.mysmth.net", "").replace("http://m.newsmth.net", "")
+        .replace("http://mysmth.net", "").replace("https://exp.mysmth.net", "")
+        .replace("http://newsmth.net", "").replace("mysmth.net", "")
+        .replace("newsmth.net", "").replace("m.mysmth.net", "").replace("m.newsmth.net", "")
+        .replace("官方应用", "").replace("客户端", "");
+    if (!isSource) processed = processed.replace("修改本文", "");
+    return SMALL_MARK + "<font color=#727272>" + StringUtils.lookupIPLocation(processed)
+        + "</font>" + SMALL_MARK;
+  }
+
   /*
   the expected input is formatted plain text, no html tag is expected
   line break by \n, but not <br>
@@ -367,6 +441,8 @@ public class Post {
     StringBuilder sourceLine = new StringBuilder();  // 来源/修改行(放最后)
     int linebreak = 0;
     int signatureMode = 0;
+    // 上一条来源片段类型：1=手机客户端FROM，2=标准来源，3=修改行；用于决定片段间是否换行
+    int lastSourceKind = 0;
 
     for (int i = 0; i < lines.length; i++) {
       String line = lines[i];
@@ -403,21 +479,39 @@ public class Post {
         continue;
       }
 
+      // 手机客户端落款 "--发自 xxx"：不显示在正文
+      if (line.startsWith("--发自") || line.startsWith("--来自")) {
+        linebreak = 0;
+        continue;
+      }
+
+      // ismth 等手机客户端的来源行：http://m.mysmth.net·[FROM: x.x.x.*]
+      // 旧版只认「※ 来源:·」，这类行会漏进正文，这里单独识别并挪到底部小字来源
+      if (isMobileClientSourceLine(line)) {
+        signatureMode = 0;
+        // 标准来源行可能已经带 [FROM: ...]，避免同一楼重复显示两次
+        if (sourceLine.indexOf("[FROM:") < 0) {
+          if (sourceLine.length() > 0) {
+            sourceLine.append(lastSourceKind == 3 ? "<br />" : " ");
+          }
+          sourceLine.append(formatSourceLine(line, true));
+          lastSourceKind = 1;
+        }
+        DiagLogger.log("PostSource", "ISMTH", DiagLogger.PASS, "moved to source: " + line);
+        linebreak = 0;
+        continue;
+      }
+
       // 来源 / 修改行：单独收集，组装时放最后(引文之后)，且退出签名模式
       if (line.contains("※ 来源:·") || line.contains("※ 修改:·")) {
         signatureMode = 0;
         boolean isSource = line.contains("※ 来源:·");
-        String processed = line.replace("·", "")
-            .replace("http://www.mysmth.net", "").replace("http://www.newsmth.net", "")
-            .replace("http://m.mysmth.net", "").replace("http://m.newsmth.net", "")
-            .replace("http://mysmth.net", "").replace("https://exp.mysmth.net", "")
-            .replace("http://newsmth.net", "").replace("mysmth.net", "")
-            .replace("newsmth.net", "").replace("m.mysmth.net", "").replace("m.newsmth.net", "")
-            .replace("官方应用", "").replace("客户端", "");
-        if (!isSource) processed = processed.replace("修改本文", "");
-        processed = SMALL_MARK + "<font color=#727272>" + StringUtils.lookupIPLocation(processed) + "</font>" + SMALL_MARK;
+        String processed = formatSourceLine(line, isSource);
+        if (sourceLine.length() > 0) {
+          sourceLine.append(lastSourceKind == 3 ? "<br />" : " ");
+        }
         sourceLine.append(processed);
-        if (!isSource) sourceLine.append("<br />");
+        lastSourceKind = isSource ? 2 : 3;
         linebreak = 0;
         continue;
       }
@@ -521,7 +615,9 @@ public class Post {
 
   // used by copy post content menu, or quoted content while replying
   public String getRawContent() {
-    String text = Html.fromHtml(this.htmlContent.replace(ATTACHMENT_MARK, "")).toString();
+    String text = Html.fromHtml(this.htmlContent
+        .replace(ATTACHMENT_MARK, "")
+        .replace(DOWNLOAD_MARK, "")).toString();
     // 去掉内部富文本标记，避免回帖引用/复制时暴露给用户
     return text.replace(QUOTE_MARK, "").replace(SMALL_MARK, "");
   }
