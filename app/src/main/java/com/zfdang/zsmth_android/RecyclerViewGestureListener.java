@@ -26,6 +26,11 @@ public class RecyclerViewGestureListener extends GestureDetector.SimpleOnGesture
     default boolean onEndMarkerClicked() {
       return false;
     }
+
+    /** 点击帖内可下载附件行，交给宿主下载并用本地播放器打开 */
+    default boolean onAttachmentClicked(com.zfdang.zsmth_android.models.Attachment attachment) {
+      return false;
+    }
   }
 
   private OnItemLongClickListener mListener;
@@ -57,6 +62,10 @@ public class RecyclerViewGestureListener extends GestureDetector.SimpleOnGesture
     int touchY = (int) e.getRawY();
     android.util.Log.d(TAG_TURN, "TAP x=" + (int) e.getRawX() + " y=" + touchY
         + " screenH=" + mScreenHeight + " ratio=" + String.format("%.2f", touchY * 1.0f / mScreenHeight));
+    // 先判断是否点在可下载附件行上（mp4 等），点是则下载/播放，不再翻页
+    if (handleAttachmentTap(e)) {
+      return true;
+    }
     // 先判断是否点在引文的三角上：点是则展开/收起引文，不再翻页。
     // 引文 TextView 的触摸被 RecyclerView 拦截，所以统一在这里按坐标判断。
     if (handleQuoteTriangleTap(e)) {
@@ -217,6 +226,25 @@ public class RecyclerViewGestureListener extends GestureDetector.SimpleOnGesture
    * 点击是否落在引文行的三角上。遍历可见的引文 TextView，把点击坐标转成 view 局部坐标，
    * 判断 x 是否落在开头三角字符范围内、y 是否落在该行。命中则触发展开/收起并返回 true。
    */
+  /** 触点是否落在帖内可下载附件行上；是则交给宿主下载/播放 */
+  private boolean handleAttachmentTap(MotionEvent e) {
+    if (recyclerView == null || mListener == null) return false;
+    int[] location = new int[2];
+    recyclerView.getLocationOnScreen(location);
+    float localX = e.getRawX() - location[0];
+    float localY = e.getRawY() - location[1];
+    View target = recyclerView.findChildViewUnder(localX, localY);
+    if (target == null) return false;
+    View found = findViewWithTagUnder(target, localX, localY, location);
+    if (found != null && found.getTag(com.zfdang.zsmth_android.R.id.attachment_tag)
+        instanceof com.zfdang.zsmth_android.models.Attachment) {
+      return mListener.onAttachmentClicked(
+          (com.zfdang.zsmth_android.models.Attachment) found.getTag(
+              com.zfdang.zsmth_android.R.id.attachment_tag));
+    }
+    return false;
+  }
+
   private boolean handleQuoteTriangleTap(MotionEvent e) {
     // 复用 QuoteTextHelper 的通用判断，邮件页也用同一套逻辑
     boolean hit = com.zfdang.zsmth_android.helpers.QuoteTextHelper.handleTapQuote(
@@ -338,7 +366,8 @@ public class RecyclerViewGestureListener extends GestureDetector.SimpleOnGesture
 
   /** 在楼层 view 里递归查找触点下带 image_tag 的子 view；x/y 是相对 recyclerView 的坐标 */
   private View findViewWithTagUnder(View view, float x, float y, int[] rvLocation) {
-    if (view.getTag(com.zfdang.zsmth_android.R.id.image_tag) != null) {
+    if (view.getTag(com.zfdang.zsmth_android.R.id.image_tag) != null
+        || view.getTag(com.zfdang.zsmth_android.R.id.attachment_tag) != null) {
       return view;
     }
     if (view instanceof android.view.ViewGroup) {

@@ -1,6 +1,7 @@
 package com.zfdang.zsmth_android;
 
 import android.Manifest;
+import android.app.ProgressDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -36,6 +37,7 @@ import android.widget.SeekBar;
 import android.widget.Toast;
 
 import androidx.appcompat.app.ActionBar;
+import androidx.core.content.FileProvider;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.Toolbar;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -49,6 +51,7 @@ import com.scwang.smart.refresh.layout.api.RefreshLayout;
 import com.scwang.smart.refresh.layout.listener.OnLoadMoreListener;
 import com.scwang.smart.refresh.layout.listener.OnRefreshListener;
 import com.zfdang.SMTHApplication;
+import com.zfdang.zsmth_android.helpers.AttachmentDownloadHelper;
 import com.zfdang.zsmth_android.helpers.BlockListManager;
 import com.zfdang.zsmth_android.helpers.ReadProgressManager;
 import com.zfdang.zsmth_android.helpers.ShareImageHelper;
@@ -728,6 +731,51 @@ public class PostListActivity extends SMTHBaseActivity
       return true;
     }
     return super.onKeyUp(keyCode, event);
+  }
+
+  /** 点击帖内可下载附件：后台下载到 cache/attachments，完成后用系统播放器打开本地文件 */
+  @Override public boolean onAttachmentClicked(final Attachment attachment) {
+    if (attachment == null) return false;
+    final ProgressDialog progress = new ProgressDialog(this);
+    progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+    progress.setTitle("下载附件");
+    progress.setMessage(attachment.getFileName() == null ? "正在下载…" : attachment.getFileName());
+    progress.setMax(100);
+    progress.setProgress(0);
+    progress.setCancelable(false);
+    progress.show();
+    new Thread(() -> {
+      try {
+        final File local = AttachmentDownloadHelper.ensureDownloaded(
+            PostListActivity.this, attachment,
+            percent -> runOnUiThread(() -> {
+              if (progress.isShowing()) progress.setProgress(percent);
+            }));
+        attachment.setLocalPath(local.getAbsolutePath());
+        runOnUiThread(() -> {
+          if (progress.isShowing()) progress.dismiss();
+          openLocalAttachment(local);
+        });
+      } catch (Throwable t) {
+        runOnUiThread(() -> {
+          if (progress.isShowing()) progress.dismiss();
+          Toast.makeText(this, "附件下载失败：" + t.getMessage(), Toast.LENGTH_LONG).show();
+        });
+      }
+    }).start();
+    return true;
+  }
+
+  private void openLocalAttachment(File file) {
+    Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".attachments", file);
+    Intent intent = new Intent(Intent.ACTION_VIEW);
+    intent.setDataAndType(uri, AttachmentDownloadHelper.mimeType(file));
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    try {
+      startActivity(intent);
+    } catch (Throwable t) {
+      Toast.makeText(this, "没有可打开该附件的播放器：" + t.getMessage(), Toast.LENGTH_LONG).show();
+    }
   }
 
   /**

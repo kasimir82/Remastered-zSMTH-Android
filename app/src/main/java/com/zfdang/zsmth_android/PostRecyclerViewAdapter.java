@@ -14,9 +14,12 @@ import com.klinker.android.link_builder.LinkConsumableTextView;
 import com.zfdang.SMTHApplication;
 import com.zfdang.zsmth_android.fresco.WrapContentDraweeView;
 import com.zfdang.zsmth_android.helpers.ActivityUtils;
+import com.zfdang.zsmth_android.helpers.AttachmentDownloadHelper;
 import com.zfdang.zsmth_android.helpers.QuoteTextHelper;
+import com.zfdang.zsmth_android.models.Attachment;
 import com.zfdang.zsmth_android.models.ContentSegment;
 import com.zfdang.zsmth_android.models.Post;
+import java.io.File;
 import java.util.List;
 
 /**
@@ -178,6 +181,22 @@ public class PostRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerView.V
         image.setImageFromStringURL(content.getUrl());
         bindImageClicks(image, post, content);
         viewGroup.addView(image);
+
+      } else if (content.getType() == ContentSegment.SEGMENT_ATTACHMENT) {
+        // 可下载附件：视频图标 + 文件名 + 大小/状态；点击由手势层识别 attachment_tag 处理
+        View attachmentView = inflater.inflate(R.layout.post_item_attachment, viewGroup, false);
+        Attachment attachment = content.getAttachment();
+        TextView nameView = attachmentView.findViewById(R.id.attachment_name);
+        TextView sizeView = attachmentView.findViewById(R.id.attachment_size);
+        nameView.setText(attachment == null ? "附件" : attachment.getFileName());
+        if (attachment != null) {
+          File local = AttachmentDownloadHelper.getLocalFile(mListener, attachment);
+          String status = local.exists() && local.length() > 0 ? "已下载 · 点击播放" : "点击下载并播放";
+          String size = attachment.getSizeText();
+          sizeView.setText((size == null ? "" : size) + (size == null ? status : " · " + status));
+          attachmentView.setTag(R.id.attachment_tag, attachment);
+        }
+        viewGroup.addView(attachmentView);
 
       } else if (content.getType() == ContentSegment.SEGMENT_TEXT) {
         // Log.d("CreateView", "Text: " + content.getSpanned().toString());

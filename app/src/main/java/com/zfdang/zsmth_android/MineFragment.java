@@ -22,6 +22,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.facebook.drawee.backends.pipeline.Fresco;
 import com.facebook.imagepipeline.core.ImagePipeline;
 import com.zfdang.SMTHApplication;
+import com.zfdang.zsmth_android.helpers.AttachmentDownloadHelper;
 import com.zfdang.zsmth_android.helpers.BlockListManager;
 import com.zfdang.zsmth_android.helpers.FileLess;
 import com.zfdang.zsmth_android.helpers.FileSizeUtil;
@@ -158,7 +159,7 @@ public class MineFragment extends Fragment {
 
     items.add(MineItem.section("存储与关于"));
     items.add(MineItem.row("app_data", R.drawable.ic_mine_info, "App数据管理", "导入/导出/清理"));
-    items.add(MineItem.row("clear_image", R.drawable.ic_mine_clean, "清除图片缓存", imageCacheSummary));
+    items.add(MineItem.row("clear_image", R.drawable.ic_mine_clean, "清除图片/附件缓存", imageCacheSummary));
     items.add(MineItem.row("clear_http", R.drawable.ic_mine_clean, "清除帖子缓存", httpCacheSummary));
     items.add(MineItem.row("about", R.drawable.ic_mine_info, "关于 RzSMTH", versionSummary()));
     items.add(MineItem.section("调试"));
@@ -417,7 +418,8 @@ public class MineFragment extends Fragment {
       case "clear_image":
         ImagePipeline imagePipeline = Fresco.getImagePipeline();
         imagePipeline.clearDiskCaches(); // 异步清除
-        Toast.makeText(activity, "图片缓存已清除", Toast.LENGTH_SHORT).show();
+        AttachmentDownloadHelper.clearCache(activity); // 同时删除下载的帖子附件
+        Toast.makeText(activity, "图片/附件缓存已清除", Toast.LENGTH_SHORT).show();
         imageCacheSummary = "清除中…";
         buildItems();
         updateCacheSummary(1200); // 等异步清除完成后再测量，否则读到旧值

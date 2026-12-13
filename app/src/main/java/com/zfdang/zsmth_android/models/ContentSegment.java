@@ -13,10 +13,13 @@ import android.text.style.RelativeSizeSpan;
 public class ContentSegment {
   public static final int SEGMENT_TEXT = 292;
   public static final int SEGMENT_IMAGE = 165;
+  /** 可下载附件（mp4 等），显示为媒体图标+文件名+大小 */
+  public static final int SEGMENT_ATTACHMENT = 166;
 
   private int type;
   private Spanned spanned;
   private String url;
+  private Attachment attachment;
   // image index among all attachments, it will be used for full screen image viewer
   private int imgIndex;
   // true 表示这段是冒号开头的引文，界面上默认折叠、点击展开
@@ -103,5 +106,13 @@ public class ContentSegment {
 
   public void setUrl(String url) {
     this.url = url;
+  }
+
+  public Attachment getAttachment() {
+    return attachment;
+  }
+
+  public void setAttachment(Attachment attachment) {
+    this.attachment = attachment;
   }
 }
