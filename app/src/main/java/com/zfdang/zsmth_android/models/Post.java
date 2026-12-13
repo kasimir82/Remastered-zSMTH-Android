@@ -388,16 +388,13 @@ public class Post {
     }
   }
 
-  /** 手机客户端(ismth 等)的来源行，如 http://m.mysmth.net·[FROM: 183.192.100.*] */
+  /** 客户端来源行：http(s)://(m|www|exp).mysmth.net·[FROM: ...] 及 newsmth 变体 */
+  private static final Pattern CLIENT_SOURCE_PATTERN = Pattern.compile(
+      "^https?://[A-Za-z0-9.-]*(mysmth|newsmth)\\.net·\\[FROM:", Pattern.CASE_INSENSITIVE);
+
   private static boolean isMobileClientSourceLine(String line) {
     if (line == null) return false;
-    String s = line.trim();
-    if (!s.contains("·[FROM:")) return false;
-    return s.startsWith("http://m.mysmth.net") || s.startsWith("https://m.mysmth.net")
-        || s.startsWith("http://m.newsmth.net") || s.startsWith("https://m.newsmth.net")
-        || s.startsWith("http://www.mysmth.net") || s.startsWith("https://www.mysmth.net")
-        || s.startsWith("http://www.newsmth.net") || s.startsWith("https://www.newsmth.net")
-        || s.startsWith("http://mysmth.net") || s.startsWith("http://newsmth.net");
+    return CLIENT_SOURCE_PATTERN.matcher(line.trim()).find();
   }
 
   /** 来源/修改行统一转成小字灰色文本；去掉网址与"客户端"字样，保留 FROM/IP */
