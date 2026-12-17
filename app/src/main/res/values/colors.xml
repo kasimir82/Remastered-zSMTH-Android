@@ -84,4 +84,6 @@
   <color name="post_list_end_text">#D32F2F</color>
   <!-- 登录受限提示(日间) -->
   <color name="login_restricted_warn">#D84315</color>
+  <!-- 屏蔽用户备注的金色文字 -->
+  <color name="block_user_note">#B8860B</color>
 </resources>

@@ -1206,13 +1206,7 @@ public class PostListActivity extends SMTHBaseActivity
         Toast.makeText(this, "无法获取发帖人", Toast.LENGTH_SHORT).show();
         return;
       }
-      BlockListManager block = BlockListManager.getInstance();
-      boolean added = block.add(BlockListManager.TYPE_USER, author);
-      if (added) {
-        Toast.makeText(this, "已把 " + author + " 加入黑名单", Toast.LENGTH_SHORT).show();
-      } else {
-        Toast.makeText(this, author + " 已在黑名单中", Toast.LENGTH_SHORT).show();
-      }
+      showBlockAuthorDialog(author);
     } else if (action == ACT_TOPIC_DELETE) {
       deleteTopic(post);
     } else if (action == ACT_BAN_ID) {
@@ -1224,6 +1218,33 @@ public class PostListActivity extends SMTHBaseActivity
     } else if (action == ACT_TOPIC_READONLY) {
       readonlyTopic(post);
     }
+  }
+
+  /** 长按「加入黑名单」: 先让用户输入备注(可留空), 再写入屏蔽列表 */
+  private void showBlockAuthorDialog(final String author) {
+    EditText input = new EditText(this);
+    input.setHint("备注（可留空）");
+    input.setMaxLines(3);
+
+    new AlertDialog.Builder(this)
+        .setTitle("加入黑名单 · " + author)
+        .setMessage("可以填个备注，方便以后认出这个用户")
+        .setView(input)
+        .setPositiveButton("加入", (dialog, which) -> {
+          String note = input.getText().toString();
+          BlockListManager block = BlockListManager.getInstance();
+          boolean added = block.add(BlockListManager.TYPE_USER, author, note);
+          if (added) {
+            Toast.makeText(this, "已把 " + author + " 加入黑名单", Toast.LENGTH_SHORT).show();
+          } else if (!TextUtils.isEmpty(note)) {
+            block.setUserNote(author, note);
+            Toast.makeText(this, "已更新 " + author + " 的备注", Toast.LENGTH_SHORT).show();
+          } else {
+            Toast.makeText(this, author + " 已在黑名单中", Toast.LENGTH_SHORT).show();
+          }
+        })
+        .setNegativeButton(android.R.string.cancel, null)
+        .show();
   }
 
   /**

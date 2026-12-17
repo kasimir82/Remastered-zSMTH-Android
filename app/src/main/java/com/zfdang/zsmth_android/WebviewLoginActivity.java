@@ -3,6 +3,8 @@ package com.zfdang.zsmth_android;
 import android.app.Activity;
 import android.os.Bundle;
 import android.util.Log;
+import android.view.WindowManager;
+import android.widget.TextView;
 import android.webkit.ConsoleMessage;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
@@ -13,9 +15,11 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
 
     private static final String TAG = "WebviewLoginActivity";
     private WebView mWebView;
-    // 桌面版登录页: index.html 由 JS 写出 frameset, 真正表单在 indexpages/default/ 子框架内
-    // 该页面无验证码, 表单 POST 到 /bbslogin1203.php
-    private String url = "https://www.newsmth.net/index.html";
+    // 水木 2026-12-17 改版: 老 /bbslogin1203.php 已 502。新版登录内嵌在 www2 首页,
+    // 表单 #f_login(#id/#pwd), 需真人点 GeeTest v4 极验浮层 #geetest_login,
+    // 验证通过后由页面 JS POST /nForum/user/ajax_login.json 建会话。
+    // 本窗口只负责展示页面让用户手动点极验; 账号密码可自动填入, 但不自动提交。
+    private String url = "https://www2.newsmth.net/";
 
     private String username;
     private String password;
@@ -48,13 +52,25 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_webview_login);
-        setupBottomNavigation();
-        androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.webview_login_toolbar);
-        setSupportActionBar(toolbar);
-        if (getSupportActionBar() != null) {
-            getSupportActionBar().setDisplayHomeAsUpEnabled(true);
+
+        // 底部小窗口样式: 复用圆角描边背景, 宽度满屏、高度 72% 屏高、Gravity.BOTTOM。
+        // 背后仍是半透明父亲页面(主题 windowIsTranslucent=true), 用户可看到自己停在哪。
+        if (getWindow() != null) {
+            getWindow().setBackgroundDrawableResource(R.drawable.dialog_bottom_sheet_bg);
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+            lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.72f);
+            lp.gravity = android.view.Gravity.BOTTOM;
+            lp.x = 0;
+            lp.y = 0;
+            lp.dimAmount = 0.45f;
+            getWindow().setAttributes(lp);
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
-        toolbar.setNavigationOnClickListener(view -> finish());
+
+        // 提示条关闭按钮
+        TextView closeBtn = findViewById(R.id.webview_login_hint_close);
+        if (closeBtn != null) closeBtn.setOnClickListener(v -> finish());
 
         // get username & password
         Bundle extras = getIntent().getExtras();
@@ -90,6 +106,18 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
         }
 
         mWebView = (WebView) findViewById(R.id.webview_login);
+
+        // 极验 v4 在 iframe(gcaptcha4.geetest.com) 里验证, 需要允许第三方 cookie,
+        // 否则 challenge 写完 cookie 后校验通不过, 浮层会一直转或报 error。
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP) {
+                cm.setAcceptThirdPartyCookies(mWebView, true);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "setAcceptThirdPartyCookies failed", t);
+        }
 
         try {
             WebSettings webSettings = mWebView.getSettings();
@@ -151,7 +179,21 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
 
             @Override
             public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
-                Log.i(TAG, "Console: " + consoleMessage.message() + " -- " + consoleMessage.sourceId() + ":" + consoleMessage.lineNumber());
+                String msg = consoleMessage.message();
+                String src = consoleMessage.sourceId();
+                Log.i(TAG, "Console: " + msg + " -- " + src + ":" + consoleMessage.lineNumber());
+                // 诊断: JS console 全量写本地 zsmth_debug.log(logcat会被冲走)。
+                // 重点抓 [SMTH] 探针 与 gcaptcha4.js 的 Error。
+                try {
+                    boolean interesting = (msg != null && (msg.contains("[SMTH]") || msg.contains("Error")
+                            || msg.contains("error") || msg.contains("geetest") || msg.contains("captcha")))
+                            || (src != null && (src.contains("geetest") || src.contains("geevisit") || src.contains("gt4")));
+                    if (interesting || (msg != null && !msg.trim().isEmpty())) {
+                        com.zfdang.zsmth_android.helpers.DiagLogger.log("LoginConsole", "MSG",
+                            com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+                            String.valueOf(msg) + " @ " + String.valueOf(src));
+                    }
+                } catch (Throwable ignore) {}
                 return super.onConsoleMessage(consoleMessage);
             }
 

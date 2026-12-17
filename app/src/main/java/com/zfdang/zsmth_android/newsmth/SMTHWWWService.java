@@ -99,7 +99,7 @@ public interface SMTHWWWService {
     // 会反复把已登录的 cookie 覆盖成 guest，导致「登录成功→立刻掉线」的死循环。
     @Headers({
         "X-Requested-With: XMLHttpRequest",
-        "Referer: https://www.newsmth.net/nForum/",
+        "Referer: https://www2.newsmth.net/nForum/",
         "Cache-Control: no-cache"
     })
     @GET("/nForum/user/ajax_session.json")
@@ -207,7 +207,7 @@ public interface SMTHWWWService {
     // set-cookie: guest + 游客版面HTML，重放时会让刚登录的会话被判成未登录。
     @Headers({
         "X-Requested-With: XMLHttpRequest",
-        "Referer: https://www.newsmth.net/nForum/",
+        "Referer: https://www2.newsmth.net/nForum/",
         "Cache-Control: no-cache"
     })
     @GET("/nForum/board/NewExpress?ajax")

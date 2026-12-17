@@ -65,28 +65,17 @@ public final class WebviewCookieHandler implements CookieJar {
     }
     /** 读取当前WebView cookie里的UTMP三件套 */
     private static String[] readTripleFromWebView() {
-        String uid = null, key = null, num = null;
-        try {
-            String cookies = webviewCookieManager.getCookie("https://www.newsmth.net/");
-            if (cookies != null) {
-                for (String part : cookies.split(";")) {
-                    String p = part.trim();
-                    if (p.startsWith("main[UTMPUSERID]=")) uid = p.substring("main[UTMPUSERID]=".length());
-                    else if (p.startsWith("main[UTMPKEY]=")) key = p.substring("main[UTMPKEY]=".length());
-                    else if (p.startsWith("main[UTMPNUM]=")) num = p.substring("main[UTMPNUM]=".length());
-                }
-            }
-        } catch (Throwable t) {}
-        return new String[]{uid, key, num};
+        String url = "https://www2.newsmth.net/";
+        return new String[]{
+            com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId(url),
+            com.zfdang.zsmth_android.helpers.UtmpCookie.readKey(url),
+            com.zfdang.zsmth_android.helpers.UtmpCookie.readNum(url)
+        };
     }
     /** 手动写入完整三件套到WebView cookie（供"恢复UTMP"功能用） */
     public static void writeTriple(String userId, String key, String num) {
         try {
-            String domain = ".newsmth.net";
-            webviewCookieManager.setCookie(domain, "main[UTMPUSERID]=" + userId + "; Path=/; Domain=" + domain);
-            webviewCookieManager.setCookie(domain, "main[UTMPKEY]=" + key + "; Path=/; Domain=" + domain);
-            webviewCookieManager.setCookie(domain, "main[UTMPNUM]=" + num + "; Path=/; Domain=" + domain);
-            webviewCookieManager.flush();
+            com.zfdang.zsmth_android.helpers.UtmpCookie.writeTriple(webviewCookieManager, userId, key, num, false);
             com.zfdang.zsmth_android.helpers.DiagLogger.log("CookieJar", "MANUAL_WRITE_TRIPLE",
                 com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
                 "USERID=" + userId + " KEY=" + key + " NUM=" + num);
@@ -107,13 +96,7 @@ public final class WebviewCookieHandler implements CookieJar {
      */
     public static void clearUtmpTriple(String reason) {
         try {
-            String domain = ".newsmth.net";
-            String expire = "=; Path=/; Domain=" + domain
-                + "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT";
-            webviewCookieManager.setCookie(domain, "main[UTMPUSERID]" + expire);
-            webviewCookieManager.setCookie(domain, "main[UTMPKEY]" + expire);
-            webviewCookieManager.setCookie(domain, "main[UTMPNUM]" + expire);
-            webviewCookieManager.flush();
+            com.zfdang.zsmth_android.helpers.UtmpCookie.writeTriple(webviewCookieManager, null, null, null, true);
             com.zfdang.zsmth_android.helpers.DiagLogger.log("CookieJar", "CLEAR_UTMP",
                 com.zfdang.zsmth_android.helpers.DiagLogger.PASS, "reason=" + reason);
         } catch (Throwable t) {
@@ -129,24 +112,12 @@ public final class WebviewCookieHandler implements CookieJar {
     public static void restoreTripleIfNeeded(WebView view) {
         if (System.currentTimeMillis() >= sLoginProtectUntil || sProtectedTriple == null) return;
         try {
-            String cookies = webviewCookieManager.getCookie("https://www.newsmth.net/");
-            if (cookies == null) return;
-            boolean isGuest = false;
-            for (String part : cookies.split(";")) {
-                String p = part.trim();
-                if (p.startsWith("main[UTMPUSERID]=")) {
-                    String v = p.substring("main[UTMPUSERID]=".length());
-                    isGuest = v == null || v.isEmpty() || "guest".equalsIgnoreCase(v) || "deleted".equalsIgnoreCase(v);
-                }
-            }
+            String uid = com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId("https://www2.newsmth.net/");
+            boolean isGuest = uid == null || uid.isEmpty() || "guest".equalsIgnoreCase(uid) || "deleted".equalsIgnoreCase(uid);
             if (!isGuest) return; // 还是真登录态，不用写回
             // 写回真三件套
             String[] t = sProtectedTriple;
-            String domain = ".newsmth.net";
-            webviewCookieManager.setCookie(domain, "main[UTMPUSERID]=" + t[0] + "; Path=/; Domain=" + domain);
-            webviewCookieManager.setCookie(domain, "main[UTMPKEY]=" + t[1] + "; Path=/; Domain=" + domain);
-            webviewCookieManager.setCookie(domain, "main[UTMPNUM]=" + t[2] + "; Path=/; Domain=" + domain);
-            webviewCookieManager.flush();
+            com.zfdang.zsmth_android.helpers.UtmpCookie.writeTriple(webviewCookieManager, t[0], t[1], t[2], false);
             com.zfdang.zsmth_android.helpers.DiagLogger.log("CookieJar", "WEBVIEW_RESTORE",
                 com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
                 "WebView wrote guest, restored: USERID=" + t[0] + " KEY=" + t[1] + " NUM=" + t[2]);
@@ -178,7 +149,7 @@ public final class WebviewCookieHandler implements CookieJar {
         boolean hasRealUtmp = false;
         for (Cookie c : cookies) {
             if (c.name() == null) continue;
-            if ("main[UTMPUSERID]".equals(c.name())) {
+            if ("__Host-www2-UTMPUSERID".equals(c.name()) || "main[UTMPUSERID]".equals(c.name())) {
                 String v = c.value();
                 if (v == null || v.isEmpty() || "guest".equalsIgnoreCase(v) || "deleted".equalsIgnoreCase(v)) {
                     hasGuestUtmp = true;
@@ -241,19 +212,7 @@ public final class WebviewCookieHandler implements CookieJar {
 
     /** 实验版：读取当前cookie里的UTMPUSERID(登录用户名)，用于判断本地是否已登录 */
     private static String readUtmpUserId() {
-        try {
-            String cookies = CookieManager.getInstance().getCookie("https://www.newsmth.net/");
-            if (cookies == null) return null;
-            for (String part : cookies.split(";")) {
-                String p = part.trim();
-                if (p.startsWith("main[UTMPUSERID]=")) {
-                    return p.substring("main[UTMPUSERID]=".length());
-                }
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "readUtmpUserId failed", t);
-        }
-        return null;
+        return com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId("https://www2.newsmth.net/");
     }
 
     @Override
@@ -295,19 +254,9 @@ public final class WebviewCookieHandler implements CookieJar {
      */
     private static void logOutgoingUtmp(String url, String cookiesString) {
         try {
-            String uid = null, key = null, num = null;
-            if (cookiesString != null && !cookiesString.isEmpty()) {
-                for (String part : cookiesString.split(";")) {
-                    String p = part.trim();
-                    if (p.startsWith("main[UTMPUSERID]=")) {
-                        uid = p.substring("main[UTMPUSERID]=".length());
-                    } else if (p.startsWith("main[UTMPKEY]=")) {
-                        key = p.substring("main[UTMPKEY]=".length());
-                    } else if (p.startsWith("main[UTMPNUM]=")) {
-                        num = p.substring("main[UTMPNUM]=".length());
-                    }
-                }
-            }
+            String uid = com.zfdang.zsmth_android.helpers.UtmpCookie.pickUserId(cookiesString);
+            String key = com.zfdang.zsmth_android.helpers.UtmpCookie.pickKey(cookiesString);
+            String num = com.zfdang.zsmth_android.helpers.UtmpCookie.pickNum(cookiesString);
             String detail = "USERID=" + uid + " KEY=" + key + " NUM=" + num + " | " + url;
             Log.d(TAG, "SEND_UTMP " + detail);
             com.zfdang.zsmth_android.helpers.DiagLogger.log("CookieJar", "SEND_UTMP",

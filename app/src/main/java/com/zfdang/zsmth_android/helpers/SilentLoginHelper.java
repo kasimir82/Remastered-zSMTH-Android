@@ -29,10 +29,11 @@ import org.json.JSONObject;
  */
 public class SilentLoginHelper {
   private static final String TAG = "SilentLogin";
-  private static final String LOGIN_URL = "https://www.newsmth.net/index.html";
-  public static final String COOKIE_URL = "https://www.newsmth.net/";
-  private static final String COOKIE_USER_KEY = "main[UTMPUSERID]=";
-  private static final String COOKIE_KEY_KEY = "main[UTMPKEY]=";
+  // 老登录页 index.html/bbslogin1203.php 已 502; 新登录在 www2 首页(极验 v4)。
+  // 静默登录里的这个 WebView 仅用于取 guest cookie 基线, 用 www2 即可。
+  private static final String LOGIN_URL = "https://www2.newsmth.net/";
+  public static final String COOKIE_URL = "https://www2.newsmth.net/";
+  // cookie 名兼容新旧(新: __Host-www2-UTMPxxx / 旧: main[UTMPxxx]), 统一走 UtmpCookie
   private static final int POLL_INTERVAL_MS = 1000;
   private static final int MAX_POLL = 20; // 最多等 20 秒
 
@@ -376,54 +377,22 @@ public class SilentLoginHelper {
 
   /** 读取 cookie 中的登录用户 ID */
   public static String readUserId() {
-    try {
-      String cookies = CookieManager.getInstance().getCookie(COOKIE_URL);
-      if (cookies == null) {
-        android.util.Log.d(LoginThrottle.TAG_DBG, "readUserId: cookies=NULL");
-        return null;
-      }
-      for (String part : cookies.split(";")) {
-        String p = part.trim();
-        if (p.startsWith(COOKIE_USER_KEY)) {
-          String uid = p.substring(COOKIE_USER_KEY.length());
-          android.util.Log.d(LoginThrottle.TAG_DBG, "readUserId=" + uid + " (from local WebView cookie)");
-          return uid;
-        }
-      }
-      android.util.Log.d(LoginThrottle.TAG_DBG, "readUserId: no UTMPUSERID in cookies (len=" + cookies.length() + ")");
-    } catch (Throwable t) {
-      Log.e(TAG, "readUserId failed", t);
-    }
-    return null;
+    String uid = UtmpCookie.readUserId(COOKIE_URL);
+    android.util.Log.d(LoginThrottle.TAG_DBG, "readUserId=" + uid + " (UtmpCookie, new+old)");
+    return uid;
   }
 
   /** 读取UTMPKEY，用于照搬手动登录的"KEY变化即成功"判定 */
   public static String readUtmpKey() {
-    try {
-      String cookies = CookieManager.getInstance().getCookie(COOKIE_URL);
-      if (cookies == null) return null;
-      for (String part : cookies.split(";")) {
-        String p = part.trim();
-        if (p.startsWith(COOKIE_KEY_KEY)) return p.substring(COOKIE_KEY_KEY.length());
-      }
-    } catch (Throwable t) {
-      Log.w(TAG, "readUtmpKey failed: " + t.getMessage());
-    }
-    return null;
+    return UtmpCookie.readKey(COOKIE_URL);
   }
 
   /** 读取UTMP三件套(USERID/KEY/NUM)，用于诊断"cookie有用户名但会话没建立"的假登录态 */
   public static String readUtmpTriple() {
     try {
-      String cookies = CookieManager.getInstance().getCookie(COOKIE_URL);
-      if (cookies == null) return "cookies=NULL";
-      String uid = null, key = null, num = null;
-      for (String part : cookies.split(";")) {
-        String p = part.trim();
-        if (p.startsWith("main[UTMPUSERID]=")) uid = p.substring("main[UTMPUSERID]=".length());
-        else if (p.startsWith("main[UTMPKEY]=")) key = p.substring("main[UTMPKEY]=".length());
-        else if (p.startsWith("main[UTMPNUM]=")) num = p.substring("main[UTMPNUM]=".length());
-      }
+      String uid = UtmpCookie.readUserId(COOKIE_URL);
+      String key = UtmpCookie.readKey(COOKIE_URL);
+      String num = UtmpCookie.readNum(COOKIE_URL);
       return "USERID=" + uid + " KEY=" + key + " NUM=" + num;
     } catch (Throwable t) {
       return "read error: " + t.getMessage();
