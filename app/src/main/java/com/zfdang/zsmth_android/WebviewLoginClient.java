@@ -18,22 +18,22 @@ import android.webkit.WebViewClient;
 import org.json.JSONObject;
 
 /**
- * 桌面版登录链路:
- *   https://www.newsmth.net/index.html                       (JS 写出 frameset)
- *     -> frame: https://www.newsmth.net/indexpages/default/  (表单 name=id / name=passwd)
- *       -> POST https://www.newsmth.net/bbslogin1203.php     (无验证码)
+ * 水木 2026-12-17 新版登录链路(www2 首页):
+ *   https://www2.newsmth.net/  -> 表单 #f_login(#id/#pwd/#b_login)
+ *     -> 点登录 -> GeeTest v4 极验浮层 #geetest_login(必须真人点)
+ *       -> 验证成功 -> 页面 JS POST /nForum/user/ajax_login.json 建会话
+ *       -> location.replace('/nForum/#!mainpage')
  *
- * 登录成功与否通过 Cookie main[UTMPUSERID] 是否为 guest 判断,
- * 因为该页面在已登录状态下依然显示登录表单, 无法用页面内容或跳转 URL 判定.
+ * 本类只自动填入账号密码(不自动提交), 让用户手动点登录 + 极验。
+ * 登录成功与否通过 Cookie main[UTMPUSERID] 非 guest 且 UTMPKEY 变化判断。
  */
 public class WebviewLoginClient extends WebViewClient {
 
     private static final String TAG = "WebviewLoginClient";
-    private static final String COOKIE_URL = "https://www.newsmth.net/";
-    private static final String COOKIE_USER_KEY = "main[UTMPUSERID]=";
-    private static final String COOKIE_KEY_KEY = "main[UTMPKEY]=";
+    private static final String COOKIE_URL = "https://www2.newsmth.net/";
     private static final int POLL_INTERVAL_MS = 1000;
-    private static final int MAX_POLL = 25;
+    // 极验 v4 首次加载 CDN + 真人点选常超 25s, 放宽到 120s, 避免没点完就弹失败框
+    private static final int MAX_POLL = 120;
 
     private final Activity activity;
     private final String username;
@@ -54,47 +54,58 @@ public class WebviewLoginClient extends WebViewClient {
         Log.i(TAG, "baseline UTMPKEY=" + baselineKey + " (登录成功后必须变化)");
     }
 
-    /** 读取当前 Cookie 里的登录用户 ID, 未登录时返回 "guest" 或 null */
+    /** 读取当前 Cookie 里的登录用户 ID(兼容新旧cookie名), 未登录时返回 "guest" 或 null */
     public static String readUserId() {
-        try {
-            String cookies = CookieManager.getInstance().getCookie(COOKIE_URL);
-            if (cookies == null) return null;
-            for (String part : cookies.split(";")) {
-                String p = part.trim();
-                if (p.startsWith(COOKIE_USER_KEY)) {
-                    return p.substring(COOKIE_USER_KEY.length());
-                }
-            }
-        } catch (Throwable t) {
-            Log.e(TAG, "readUserId failed", t);
-        }
-        return null;
+        return com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId(COOKIE_URL);
     }
 
-    /** 读取当前cookie里的UTMPKEY(会话密钥)，用于判断登录是否真的重建了会话 */
+    /** 读取当前cookie里的UTMPKEY(兼容新旧cookie名)，用于判断登录是否真的重建了会话 */
     private static String readUtmpKey() {
-        try {
-            String cookies = CookieManager.getInstance().getCookie(COOKIE_URL);
-            if (cookies == null) return null;
-            for (String part : cookies.split(";")) {
-                String p = part.trim();
-                if (p.startsWith(COOKIE_KEY_KEY)) {
-                    return p.substring(COOKIE_KEY_KEY.length());
+        return com.zfdang.zsmth_android.helpers.UtmpCookie.readKey(COOKIE_URL);
+    }
+
+    /** 登录链路诊断: 全部落本地 zsmth_debug.log, 避免 logcat 被冲走 */
+    private static void diag(String code, String detail) {
+        com.zfdang.zsmth_android.helpers.DiagLogger.log("LoginWeb", code,
+            com.zfdang.zsmth_android.helpers.DiagLogger.PASS, detail);
+    }
+
+    /** 脱敏列出三个候选域下的 cookie 名(不记 value), 定位新会话 cookie 名与域 */
+    private static void dumpCookieNames() {
+        String[] urls = {"https://www2.newsmth.net/", "https://www.newsmth.net/",
+            "https://.newsmth.net/", "https://newsmth.net/"};
+        for (String u : urls) {
+            try {
+                String cs = CookieManager.getInstance().getCookie(u);
+                StringBuilder names = new StringBuilder();
+                if (cs != null) {
+                    for (String part : cs.split(";")) {
+                        String p = part.trim();
+                        int eq = p.indexOf('=');
+                        if (eq > 0) names.append(p.substring(0, eq)).append(" ");
+                    }
                 }
+                diag("COOKIES", u + " -> " + (cs == null ? "NULL" : names.toString()));
+            } catch (Throwable t) {
+                diag("COOKIES", u + " -> ERR " + t);
             }
-        } catch (Throwable t) {
-            Log.e(TAG, "readUtmpKey failed", t);
         }
-        return null;
     }
 
     @Override
     public boolean shouldOverrideUrlLoading(WebView view, String url) {
+        diag("URL_LOAD", String.valueOf(url));
         return false;
     }
 
     @Override
     public WebResourceResponse shouldInterceptRequest(WebView view, String url) {
+        // 抓极验全流程请求: gt4.js / gcaptcha4.js / verify / ajax_login.json
+        if (url != null && (url.contains("geetest") || url.contains("geevisit")
+                || url.contains("gt4.js") || url.contains("ajax_login")
+                || url.contains("gcaptcha"))) {
+            diag("REQ", url);
+        }
         if (url.contains("ads")) {
             return new WebResourceResponse("text/javascript", "UTF-8", null);
         }
@@ -104,6 +115,7 @@ public class WebviewLoginClient extends WebViewClient {
     @Override
     public void onPageFinished(WebView view, String url) {
         super.onPageFinished(view, url);
+        diag("PAGE_FINISH", String.valueOf(url) + " | user=" + readUserId() + " key=" + readUtmpKey());
         // 保护期内：WebView自己写cookie不经过OkHttp拦截器，页面加载后检查并写回真三件套
         com.zfdang.zsmth_android.WebviewCookieHandler.restoreTripleIfNeeded(view);
         if (done || url == null || !url.contains("newsmth.net")) {
@@ -114,35 +126,89 @@ public class WebviewLoginClient extends WebViewClient {
     }
 
     /**
-     * 注入到顶层文档, 用轮询等待 frameset 的子框架加载完成后再填表并提交.
-     * 因为 frameset 页面本身没有 body, 表单位于 mainFrame 子文档中.
+     * 水木 2026-12-17 新版登录页(www2 首页): 表单 #f_login, 输入 #id / #pwd, 按钮 #b_login。
+     * 流程: 自动填账号密码 -> 自动点 #b_login -> 页面 JS verify() 弹 <dialog> 极验浮层
+     *       -> 用户真人点极验 -> onSuccess 自动 POST ajax_login.json 建会话。
+     * 注意: 必须"点 #b_login"(走 .click()), 而不是 form.submit()——
+     *       form 的 submit 事件被 verify() 拦截并 preventDefault, 只有点按钮才弹极验 dialog。
+     * 极验面板用 CSS 放大 1.3 倍, 方便手指点。
+     * username/password 为空时跳过自动填写/点击, 让用户手动操作(换账号场景)。
      */
     private void injectCredentials(WebView view) {
-        if (username == null || password == null) {
-            Log.w(TAG, "username/password is null, skip auto fill");
+        if (username == null || username.isEmpty() || password == null || password.isEmpty()) {
+            Log.w(TAG, "username/password empty, let user fill manually");
             return;
         }
 
         final String js = "javascript:(function(){"
+                + "var L=function(m){console.log('[SMTH] '+m);};"
+                // 探针1: hook fetch, 抓 ajax_login.json 请求体与响应(判断是否验证成功后提交成功)
+                + "var of=window.fetch;"
+                + "window.fetch=function(u,o){"
+                + "  if(String(u).indexOf('ajax_login')>=0){L('FETCH_REQ '+String(u));"
+                + "    try{L('FETCH_BODY '+JSON.stringify(o&&o.body||''));}catch(e){}"
+                + "    return of.apply(this,arguments).then(function(r){"
+                + "      L('FETCH_RES status='+r.status+' ok='+r.ok);"
+                + "      try{r.clone().text().then(function(t){L('FETCH_TEXT '+t.slice(0,300));});}catch(e){}"
+                + "      return r;}).catch(function(e){L('FETCH_ERR '+e);throw e;});"
+                + "  } return of.apply(this,arguments);};"
+                // 探针2: hook alert, 页面失败弹窗文案全记下来
+                + "var oa=window.alert;window.alert=function(m){L('ALERT '+m);oa(m);};"
+                // 探针3: 监听 dialog 打开 + 极验面板插入
+                + "try{var mo=new MutationObserver(function(){"
+                + "  var d=document.querySelector('dialog');"
+                + "  if(d&&d.open&&!window.__dlg){window.__dlg=1;L('DIALOG_OPEN');}"
+                + "  if(document.querySelector('.geetest_panel')&&!window.__gp){window.__gp=1;L('GEETEST_PANEL_SHOWN');}"
+                + "});mo.observe(document.documentElement,{childList:true,subtree:true,attributes:true});}catch(e){L('MO_ERR '+e);}"
+                // 探针5: 等 initGeetest4 出现后 hook 它, 把极验按钮放大到接近满宽(340px),
+                //        这样"点击按钮开始验证"的条就是绿色区域那么大, 好点。
+                + "var hooked=false,hticks=0;"
+                + "var htimer=setInterval(function(){"
+                + "  hticks++;"
+                + "  if(!hooked&&typeof window.initGeetest4==='function'){"
+                + "    try{var origG=window.initGeetest4;"
+                + "      window.initGeetest4=function(cfg,cb){"
+                + "        cfg=cfg||{};"
+                + "        cfg.nativeButton={width:'340px',height:'96px'};"
+                + "        L('G4_HOOK width=340 height=96');"
+                + "        return origG(cfg,cb);"
+                + "      };"
+                + "      hooked=true;L('G4_HOOKED');"
+                + "    }catch(e){L('G4_HOOK_ERR '+e);}"
+                + "  }"
+                + "  if(hooked||hticks>200){clearInterval(htimer);}"
+                + "},100);"
+                // 探针4: 填账号密码 + 自动点登录
                 + "var user=" + JSONObject.quote(username) + ";"
                 + "var pass=" + JSONObject.quote(password) + ";"
-                + "var filled=false,ticks=0;"
+                + "var filled=false,clicked=false,ticks=0;"
                 + "var timer=setInterval(function(){"
                 + "  ticks++;"
-                + "  var d=null;"
-                + "  try{ if(window.frames&&window.frames['mainFrame']&&window.frames['mainFrame'].document){d=window.frames['mainFrame'].document;} }catch(e){}"
-                + "  if(!d){d=document;}"
-                + "  var ids=[],pws=[];"
-                + "  try{ ids=d.getElementsByName('id'); pws=d.getElementsByName('passwd'); }catch(e){}"
-                + "  if(!filled&&ids.length>0&&pws.length>0){"
-                + "    ids[0].value=user; pws[0].value=pass;"
-                + "    var f=null;"
-                + "    try{ f=d.getElementById('form1'); }catch(e){}"
-                + "    if(!f){ f=ids[0].form; }"
-                + "    if(f){ f.submit(); filled=true; }"
+                + "  var u=null,p=null;"
+                + "  try{ u=document.getElementById('id'); p=document.getElementById('pwd'); }catch(e){}"
+                + "  if(!filled&&u&&p&&!u.disabled&&!p.disabled){"
+                + "    u.value=user; p.value=pass;"
+                + "    try{ u.dispatchEvent(new Event('input',{bubbles:true})); }catch(e){}"
+                + "    try{ p.dispatchEvent(new Event('input',{bubbles:true})); }catch(e){}"
+                + "    filled=true; L('AUTO_FILLED');"
                 + "  }"
-                + "  if(filled||ticks>40){ clearInterval(timer); }"
-                + "},300);"
+                + "  if(filled&&!clicked){"
+                + "    var b=document.getElementById('b_login');"
+                + "    if(b&&!b.disabled){"
+                + "      try{ b.click(); clicked=true; L('AUTO_CLICK_LOGIN'); }catch(e){L('CLICK_ERR '+e);}"
+                + "    }"
+                + "  }"
+                + "  if(filled&&clicked||ticks>80){ clearInterval(timer); }"
+                + "},250);"
+                // 放大极验面板
+                + "var css='[SMTH-geetest-zoom]';"
+                + "var st=document.getElementById(css);"
+                + "if(!st){st=document.createElement('style');st.id=css;"
+                + "st.textContent='dialog{padding:12px!important;max-width:96vw!important;width:96vw!important;} "
+                + "#geetest_login,.geetest_panel,.geetest_panel_box{width:100%!important;} "
+                + ".geetest_btn,.geetest_btn_box,.geetest_panel .geetest_btn{min-height:96px!important;line-height:96px!important;font-size:22px!important;width:100%!important;}';"
+                + "document.head.appendChild(st);}"
+                + "L('PROBE_READY');"
                 + "})();";
 
         try {
@@ -178,14 +244,17 @@ public class WebviewLoginClient extends WebViewClient {
                 return;
             }
             // 用户名还在但UTMPKEY没变 = 表单提交后服务端没下发新会话(可能是旧cookie残留/登录被拒)
-            if (userId != null && !"guest".equalsIgnoreCase(userId) && !keyChanged
-                    && pollCount % 3 == 0) {
-                Log.d(TAG, "poll: user=" + userId + " but UTMPKEY not changed yet (" + currentKey + ")");
+            if (pollCount % 5 == 0) {
+                diag("POLL", "#" + pollCount + " user=" + userId + " key=" + currentKey
+                        + " baseline=" + baselineKey + " keyChanged=" + keyChanged);
+                // 诊断: 列出各域下的 cookie 名(脱敏只留名字), 查清新会话 cookie 叫啥/写在哪个域
+                dumpCookieNames();
             }
 
             if (++pollCount > MAX_POLL) {
                 // 轮询结束仍未登录成功：密码错误/账号异常/网络失败都会走到这里。
                 // 必须结束当前页面并返回，否则用户卡在 WebView 错误页无法重新输入密码。
+                diag("TIMEOUT", "after " + MAX_POLL + "s, user=" + userId + " key=" + currentKey);
                 Log.w(TAG, "login not confirmed after " + MAX_POLL + "s, back to login form");
                 done = true;
                 polling = false;

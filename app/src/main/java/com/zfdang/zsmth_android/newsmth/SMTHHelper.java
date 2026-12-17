@@ -82,9 +82,13 @@ public class SMTHHelper {
   public OkHttpClient mHttpClient;
 
   // WWW service of SMTH, but actually most of services are actually from nForum
-  static private final String SMTH_WWW_URL = "https://www.newsmth.net/";
+  // 水木 2026-12-17 改版: www.newsmth.net 的 nForum ajax 接口全部返回 502,
+  // 新版后端迁到 www2.newsmth.net (直连实测 www 全 502 / www2 全 200)。
+  static private final String SMTH_WWW_URL = "https://www2.newsmth.net/";
   static private final String SMTH_IMAGE_PREFIX_CDN = "https://static.mysmth.net";
-  static private final String SMTH_IMAGE_PREFIX_DIRECT = "https://www.newsmth.net";
+  // 附件图片(/nForum/att/)需要带登录会话; 新版会话cookie是 www2 host-only,
+  // 走 www 域读不到(USERID=null)导致404。改走 www2 才能带上新会话。
+  static private final String SMTH_IMAGE_PREFIX_DIRECT = "https://www2.newsmth.net";
   // Mobile service of SMTH; this is used for webchat sharing & open in browser
   static public final String SMTH_MOBILE_URL = "https://m.newsmth.net";
 
@@ -179,7 +183,15 @@ public class SMTHHelper {
     mHttpClient = getUnsafeOkHttpClient().newBuilder().addInterceptor(logging).addInterceptor(new Interceptor() {
       @Override
       public Response intercept(Chain chain) throws IOException {
-        Request request = chain.request().newBuilder().header("User-Agent", USER_AGENT).build();
+        // 水木 2026-12-17 改版: 新版 nForum(desktop-php85) 要求 X-NForum-Desktop:85,
+        // 缺这个 header 的 POST(如回帖 ajax_post.json)会返回 405 Method Not Allowed。
+        // WebView 登录 fetch 就是带这个 header 成功的, OkHttp 请求统一补上。
+        Request request = chain.request().newBuilder()
+            .header("User-Agent", USER_AGENT)
+            .header("X-NForum-Desktop", "85")
+            .header("Origin", "https://www2.newsmth.net")
+            .header("Referer", "https://www2.newsmth.net/nForum/")
+            .build();
         Response response = chain.proceed(request);
 
         // DEBUG: 记录发帖/回帖/发信相关接口的原始响应体，用于分析站方敏感词/审核拦截
@@ -192,7 +204,11 @@ public class SMTHHelper {
               source.request(Long.MAX_VALUE); // 读完整 body
               okio.Buffer buffer = source.getBuffer().clone();
               String body = buffer.readUtf8();
-              String detail = "URL=" + url + " | HTTP=" + response.code() + " | BODY=" + body;
+              String detail = "URL=" + url + " | HTTP=" + response.code()
+                  + " | Allow=" + response.header("Allow")
+                  + " | REQHDR=" + request.headers().toString().replace("\n", " ")
+                  + " | RESPHDR=" + response.headers().toString().replace("\n", " ")
+                  + " | BODY=" + body;
               Log.d("PublishRawResp", detail);
               com.zfdang.zsmth_android.helpers.LoginFailureLogger.log("publish_raw_response", detail);
             } catch (Throwable t) {

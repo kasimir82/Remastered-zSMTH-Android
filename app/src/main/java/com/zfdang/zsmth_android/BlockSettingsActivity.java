@@ -119,6 +119,25 @@ public class BlockSettingsActivity extends SMTHBaseActivity {
                 .show();
     }
 
+    private void showEditNoteDialog(final BlockListManager.Entry entry) {
+        EditText input = new EditText(this);
+        input.setHint("备注（可留空）");
+        input.setText(entry.note);
+        input.setSelection(input.getText().length());
+        input.setMaxLines(3);
+
+        new AlertDialog.Builder(this)
+                .setTitle("编辑备注 · " + entry.value)
+                .setView(input)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    BlockListManager.getInstance().setUserNote(entry.value, input.getText().toString());
+                    reload();
+                    Toast.makeText(this, "备注已保存", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
     private void confirmDelete(final BlockListManager.Entry entry) {
         new AlertDialog.Builder(this)
                 .setMessage("删除这条屏蔽规则？\n\n" + (entry.isUser() ? "用户：" : "关键词：") + entry.value)
@@ -279,12 +298,16 @@ public class BlockSettingsActivity extends SMTHBaseActivity {
         class ViewHolder extends RecyclerView.ViewHolder {
             final TextView typeLabel;
             final TextView valueText;
+            final TextView noteText;
+            final TextView editNoteButton;
             final TextView deleteButton;
 
             ViewHolder(View view) {
                 super(view);
                 typeLabel = view.findViewById(R.id.type_label);
                 valueText = view.findViewById(R.id.value_text);
+                noteText = view.findViewById(R.id.note_text);
+                editNoteButton = view.findViewById(R.id.edit_note_button);
                 deleteButton = view.findViewById(R.id.delete_button);
             }
         }
@@ -300,6 +323,15 @@ public class BlockSettingsActivity extends SMTHBaseActivity {
             final BlockListManager.Entry entry = mEntries.get(position);
             holder.typeLabel.setText(entry.isUser() ? "用户" : "关键词");
             holder.valueText.setText(entry.value);
+            if (entry.isUser()) {
+                holder.noteText.setVisibility(View.VISIBLE);
+                holder.noteText.setText(entry.note);
+                holder.editNoteButton.setVisibility(View.VISIBLE);
+                holder.editNoteButton.setOnClickListener(view -> showEditNoteDialog(entry));
+            } else {
+                holder.noteText.setVisibility(View.GONE);
+                holder.editNoteButton.setVisibility(View.GONE);
+            }
             holder.deleteButton.setOnClickListener(view -> confirmDelete(entry));
         }
 
