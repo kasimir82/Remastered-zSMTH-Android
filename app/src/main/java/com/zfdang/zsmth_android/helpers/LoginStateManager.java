@@ -100,8 +100,11 @@ public final class LoginStateManager {
         s.setUserOnline(false);
         s.setLastLoginSuccess(false);
         clearActiveUser();
-        // 注销：清除保护锁，让服务端下发的guest三件套能正常写入
+        // 注销：清除保护锁 + 清本地三件套 cookie。
+        // 2026-12-18: 新版 ajax_logout.json 服务端接口已失效(GET 404), 不能靠服务端下发guest,
+        // 必须主动清本地 __Host-www2-UTMP* / main[UTMP*], 否则状态机注销了但cookie还在=假注销。
         com.zfdang.zsmth_android.WebviewCookieHandler.clearLoginProtect();
+        com.zfdang.zsmth_android.WebviewCookieHandler.clearUtmpTriple("user logout");
         // 清除OkHttp帖子缓存，避免已登录会话内容残留给下一个用户
         PostCacheCleaner.clearAsync("user logout");
         Log.i(TAG, "onUserLogout -> USER_LOGGED_OUT (auto login disabled)");

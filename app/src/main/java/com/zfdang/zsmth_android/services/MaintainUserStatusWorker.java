@@ -205,30 +205,19 @@ public class MaintainUserStatusWorker extends Worker {
     }
 
     /**
-     * 后台静默登录：统一走 LoginManager.autoLogin（判断/Toast/全局态同步都在那里）。
-     * 这里只保留 Worker 专属的"成功后刷新登录态并通知 UI 更新头像"。
+     * 后台会话失效处理。
+     * 2026-12-18 改版: 水木登录加了极验 GeeTest v4(必须真人点), 后台静默登录注定超时失败,
+     * 白等 20 秒还弹"正在重新登录"骚扰用户。因此后台不再尝试静默登录,
+     * 只标记会话失效; 用户下次在前台点帖子/版面时由 LoginRecoveryHelper 弹手动登录框。
      */
     private void trySilentLogin() {
-        android.util.Log.d(com.zfdang.zsmth_android.helpers.LoginThrottle.TAG_DBG, "Worker.trySilentLogin ENTER");
-        com.zfdang.zsmth_android.helpers.LoginManager.autoLogin("worker", userId -> {
-            Log.i(TAG, "autoLogin success: " + userId + ", refresh status");
-            UserStatusReceiver receiver = SMTHApplication.mUserStatusReceiver;
-            // 重新拉一次登录态，更新全局 activeUser 与 UI
-            // 本回调在主线程，网络请求必须切到 IO 线程
-            SMTHHelper.getInstance().wService.queryActiveUserStatus()
-                    .subscribeOn(Schedulers.io())
-                    .observeOn(io.reactivex.android.schedulers.AndroidSchedulers.mainThread())
-                    .subscribe(status -> {
-                        if (status != null && status.getId() != null
-                                && !"guest".equals(status.getId())) {
-                            SMTHApplication.activeUser = status;
-                            SMTHApplication.displayedUserId = status.getId();
-                            if (receiver != null) {
-                                receiver.send(Activity.RESULT_OK, new Bundle());
-                            }
-                        }
-                    }, e -> Log.e(TAG, "refresh status after autoLogin failed", e));
-        });
+        android.util.Log.d(com.zfdang.zsmth_android.helpers.LoginThrottle.TAG_DBG,
+            "Worker.trySilentLogin SKIP: geetest era, manual login required (no background silent login)");
+        com.zfdang.zsmth_android.helpers.DiagLogger.log("Worker", "SILENT_SKIP",
+            com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+            "geetest era: session lost, wait for foreground manual login");
+        // 标记会话失效，让前台发现时弹手动登录
+        com.zfdang.zsmth_android.helpers.LoginStateManager.onSessionLost("worker: geetest era no silent login");
     }
 
     public String getNotificationMessage(UserStatus userStatus) {

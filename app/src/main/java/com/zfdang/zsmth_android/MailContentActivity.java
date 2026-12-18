@@ -79,6 +79,14 @@ public class MailContentActivity extends SMTHBaseActivity {
     mViewGroup = (LinearLayout) findViewById(R.id.post_content_holder);
     mPostContent = (LinkConsumableTextView) findViewById(R.id.post_content);
 
+    // 布局复用了 post_item.xml, 里面有红色"回"字按钮, 但这里不是 RecyclerView,
+    // 没有 PostRecyclerViewAdapter 的 touch 处理, 所以之前点了没反应。
+    // 直接绑定点击 -> 复用右上角回复菜单的逻辑。
+    TextView replyBtn = (TextView) findViewById(R.id.post_reply_btn);
+    if (replyBtn != null) {
+      replyBtn.setOnClickListener(v -> doReply());
+    }
+
     // 引文三角点击：内容区用 ScrollView，子 TextView 的单点事件会被吞，
     // 在容器层统一判断点击是否落在三角上（与帖子页共用 QuoteTextHelper 的逻辑）。
     mViewGroup.setOnTouchListener(new View.OnTouchListener() {
@@ -105,7 +113,18 @@ public class MailContentActivity extends SMTHBaseActivity {
 
   public void loadMailContent() {
     SMTHHelper helper = SMTHHelper.getInstance();
-    helper.wService.getMailContent(mMail.url).map(new Function<AjaxResponse, Post>() {
+    // 水木 2026-12-17 改版 404 修复:
+    // 1) @Path 默认会把路径里的 / 编码成 %2F → SMTHWWWService 已加 encoded=true
+    // 2) mail.url 带前导 /, 拼到 baseUrl 后变 //nForum (双斜杠) → 这里去掉前导斜杠
+    // 3) 千万不要加 query 参数! @Path(encoded=true) 会把 ? 编码成 %3F → 404
+    //    实测: 干净URL → 200, 加 ?_t=xxx → 变成 %3F_t=xxx → 404
+    // 4) 保留服务端给的原版名(Test/NewExpress/Universal), 不要替换
+    String mailUrl = mMail.url;
+    if (mailUrl != null && mailUrl.startsWith("/")) mailUrl = mailUrl.substring(1);
+    com.zfdang.zsmth_android.helpers.DiagLogger.log("MailContent", "LOAD",
+        com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+        "url=" + mMail.url + " -> " + mailUrl);
+    helper.wService.getMailContent(mailUrl).map(new Function<AjaxResponse, Post>() {
       @Override public Post apply(@NonNull AjaxResponse ajaxResponse) throws Exception {
         String msg = ajaxResponse.getAjax_msg();
         if( !TextUtils.equals(msg, "操作成功")) {
@@ -134,6 +153,10 @@ public class MailContentActivity extends SMTHBaseActivity {
       }
 
       @Override public void onError(@NonNull Throwable e) {
+        String err = String.valueOf(e);
+        com.zfdang.zsmth_android.helpers.DiagLogger.log("MailContent", "FAIL",
+            com.zfdang.zsmth_android.helpers.DiagLogger.FAIL,
+            "url=" + mMail.url + " err=" + err);
         mPostContent.setText("读取内容失败: \n" + e.getMessage());
       }
 
@@ -209,33 +232,37 @@ public class MailContentActivity extends SMTHBaseActivity {
     }
   }
 
+  /** 回复当前邮件/帖子: 右上角菜单与正文红色"回"字共用 */
+  private void doReply() {
+    if (mPost == null) {
+      Toast.makeText(MailContentActivity.this, "帖子内容错误，无法回复！", Toast.LENGTH_LONG).show();
+      return;
+    }
+    ComposePostContext postContext = new ComposePostContext();
+    postContext.setPostId(mPost.getPostID());
+    postContext.setPostTitle(mPost.getTitle());
+    postContext.setPostAuthor(mPost.getRawAuthor());
+    postContext.setPostContent(mPost.getRawContent());
+
+    if (mMail != null && mMail.isRefferedPost()) {
+      postContext.setBoardEngName(mMail.fromBoard);
+      postContext.setComposingMode(ComposePostContext.MODE_REPLY_POST);
+    } else {
+      postContext.setComposingMode(ComposePostContext.MODE_REPLY_MAIL);
+    }
+
+    Intent intent = new Intent(this, ComposePostActivity.class);
+    intent.putExtra(SMTHApplication.COMPOSE_POST_CONTEXT, postContext);
+    startActivity(intent);
+  }
+
   @Override public boolean onOptionsItemSelected(MenuItem item) {
     int id = item.getItemId();
     if (id == android.R.id.home) {
       onBackPressed();
       return true;
     } else if (id == R.id.mail_content_reply) {
-      if (mPost == null) {
-        Toast.makeText(MailContentActivity.this, "帖子内容错误，无法回复！", Toast.LENGTH_LONG).show();
-        return true;
-      } else {
-        ComposePostContext postContext = new ComposePostContext();
-        postContext.setPostId(mPost.getPostID());
-        postContext.setPostTitle(mPost.getTitle());
-        postContext.setPostAuthor(mPost.getRawAuthor());
-        postContext.setPostContent(mPost.getRawContent());
-
-        if (mMail.isRefferedPost()) {
-          postContext.setBoardEngName(mMail.fromBoard);
-          postContext.setComposingMode(ComposePostContext.MODE_REPLY_POST);
-        } else {
-          postContext.setComposingMode(ComposePostContext.MODE_REPLY_MAIL);
-        }
-
-        Intent intent = new Intent(this, ComposePostActivity.class);
-        intent.putExtra(SMTHApplication.COMPOSE_POST_CONTEXT, postContext);
-        startActivity(intent);
-      }
+      doReply();
     } else if (id == R.id.mail_content_open_post) {
       if (mPost != null && mMail.isRefferedPost()) {
         Topic topic = new Topic();

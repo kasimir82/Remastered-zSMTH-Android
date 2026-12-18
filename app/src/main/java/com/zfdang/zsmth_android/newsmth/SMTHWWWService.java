@@ -143,8 +143,9 @@ public interface SMTHWWWService {
 
     // http://www.newsmth.net/nForum/mail/inbox/8.json
     @Headers("X-Requested-With:XMLHttpRequest")
+    // encoded=true: mail_url 里的 / 不能被编码成 %2F, 否则服务端 404
     @GET("{mail_url}")
-    Observable<AjaxResponse> getMailContent(@Path("mail_url") String mail_url);
+    Observable<AjaxResponse> getMailContent(@Path(value = "mail_url", encoded = true) String mail_url);
 
     @FormUrlEncoded
     @Headers("X-Requested-With:XMLHttpRequest")
