@@ -166,9 +166,14 @@ public interface SMTHWWWService {
     Observable<AjaxResponse> addFriend(
             @Field("id") String userid);
 
-    // http://www.newsmth.net/bbsdel.php?board=Test&id=910916
-    @GET("/bbsdel.php")
-    Observable<ResponseBody> deletePost(@Query("board") String boardEngName, @Query("id") String postID);
+    // 2026-12 新版: 老 bbsdel.php 已 404, 删单帖改 POST ajax_delete。
+    // 返回 {"ajax_st":1,"ajax_msg":"操作成功"}; 需 Content-Type(拦截器/@Headers 保证)。
+    @Headers({
+        "X-Requested-With:XMLHttpRequest",
+        "Content-Type:application/x-www-form-urlencoded; charset=UTF-8"
+    })
+    @POST("/nForum/article/{boardEngName}/ajax_delete/{postID}.json")
+    Observable<AjaxResponse> deletePost(@Path("boardEngName") String boardEngName, @Path("postID") String postID);
 
     // http://www.newsmth.net/nForum/mail/inbox/ajax_delete.json
     // http://www.newsmth.net/nForum/refer/reply/ajax_delete.json

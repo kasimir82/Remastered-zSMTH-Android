@@ -214,3 +214,4 @@
 - 修注销405真因: POST补Content-Type:application/x-www-form-urlencoded（v26.14.59）
 - 视频附件播放行只对主楼生效, 其他楼层引用不误显示（v26.14.60）
 - 修正主楼判断: 主楼position="楼主"(firstNumber=0), 第1楼=1不算主楼（v26.14.61）
+- 适配指南剩余三项: 发新帖id兜底0; 删帖改ajax_delete; 收藏夹页根目录改fav/0.json（v26.14.62）
