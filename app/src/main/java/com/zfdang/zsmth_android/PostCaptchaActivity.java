@@ -33,6 +33,8 @@ public class PostCaptchaActivity extends Activity {
 
     private WebView mWebView;
     private volatile boolean proofReceived = false;
+    /** 窗口是否已显示给用户(无感验证时全程透明, 不打扰用户) */
+    private volatile boolean windowVisible = false;
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     /** JS 回传极验凭证 */
@@ -67,16 +69,15 @@ public class PostCaptchaActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_webview_login);
 
-        // 底部小窗口样式
+        // 透明启动: WebView 在后台静默验证, 无感验证通过时用户完全看不到窗口。
+        // 只有 2 秒后仍未拿到 proof(需要真人点滑块)才把窗口显示出来。
         if (getWindow() != null) {
             getWindow().setBackgroundDrawableResource(R.drawable.dialog_bottom_sheet_bg);
             WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.width = WindowManager.LayoutParams.MATCH_PARENT;
-            lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.72f);
-            lp.gravity = android.view.Gravity.BOTTOM;
-            lp.x = 0; lp.y = 0; lp.dimAmount = 0.45f;
+            lp.alpha = 0f;
+            lp.dimAmount = 0f;
             getWindow().setAttributes(lp);
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
 
         TextView hintText = findViewById(R.id.webview_login_hint_text);
@@ -85,7 +86,7 @@ public class PostCaptchaActivity extends Activity {
         if (hint != null) hint.setOnClickListener(v -> finish());
 
         mWebView = findViewById(R.id.webview_login);
-        scheduleTimeout();
+        scheduleShowWindow();
         try {
             android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
             cm.setAcceptCookie(true);
@@ -154,10 +155,39 @@ public class PostCaptchaActivity extends Activity {
         mWebView.loadDataWithBaseURL("https://www2.newsmth.net/", html, "text/html", "UTF-8", null);
     }
 
+    /**
+     * 2 秒后若还没拿到 proof(说明需要真人点滑块), 才把透明窗口显示给用户。
+     * 无感验证通常 1 秒内完成 → 窗口全程透明 → 用户完全无感。
+     */
+    private void scheduleShowWindow() {
+        handler.postDelayed(() -> {
+            if (proofReceived || isFinishing()) return;
+            showWindow();
+        }, 2000);
+    }
+
+    /** 把透明窗口切换成可见的底部小窗口(需要真人验证时) */
+    private void showWindow() {
+        if (windowVisible || isFinishing() || getWindow() == null) return;
+        windowVisible = true;
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+        lp.height = (int) (getResources().getDisplayMetrics().heightPixels * 0.72f);
+        lp.gravity = android.view.Gravity.BOTTOM;
+        lp.x = 0; lp.y = 0;
+        lp.alpha = 1f;
+        lp.dimAmount = 0.45f;
+        getWindow().setAttributes(lp);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        com.zfdang.zsmth_android.helpers.DiagLogger.log("PostCaptcha", "WINDOW_SHOWN",
+            com.zfdang.zsmth_android.helpers.DiagLogger.PASS, "need human verification");
+    }
+
     /** 超时兜底: 验证码 JS 加载失败/网络不通时不能卡死, 12 秒后弹重试对话框 */
     private void scheduleTimeout() {
         handler.postDelayed(() -> {
             if (proofReceived || isFinishing()) return;
+            showWindow(); // 超时弹对话框前先显示窗口, 否则用户看不到对话框
             com.zfdang.zsmth_android.helpers.DiagLogger.log("PostCaptcha", "TIMEOUT",
                 com.zfdang.zsmth_android.helpers.DiagLogger.FAIL, "captcha not complete in 12s");
             new android.app.AlertDialog.Builder(PostCaptchaActivity.this)
