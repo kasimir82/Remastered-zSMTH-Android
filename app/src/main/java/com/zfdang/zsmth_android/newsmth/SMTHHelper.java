@@ -585,6 +585,11 @@ public class SMTHHelper {
   public static Observable<AjaxResponse> publishPost(String boardEngName, String subject, String content,
       String signature,
       String replyPostID) {
+    // 2026-12 新版: 发新帖必须传 id=0, 传 null/空串会 404。
+    // 回帖传目标主题id; 发新帖时 ComposePostActivity 的 getPostId() 为 null, 这里兜底。
+    if (replyPostID == null || replyPostID.isEmpty()) {
+      replyPostID = "0";
+    }
     SMTHHelper helper = SMTHHelper.getInstance();
     return helper.wService.publishPost(boardEngName, subject, content, signature, replyPostID)
         .subscribeOn(Schedulers.io())

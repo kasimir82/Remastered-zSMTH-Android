@@ -177,8 +177,20 @@ public class FavoriteBoardFragment extends Fragment {
 
     // all boards loaded from network
     Observable<List<Board>> network = null;
-    if (board == null || board.isFolder()) {
-      // 用户在收藏夹里创建的目录
+    if (board == null) {
+      // 2026-12 新版: 老 bbsfav.php 已 404, 根目录改用新版 /nForum/fav/0.json(扁平列表)。
+      network = Observable.create(new ObservableOnSubscribe<List<Board>>() {
+        @Override public void subscribe(@NonNull ObservableEmitter<List<Board>> observableEmitter) throws Exception {
+          List<Board> boards = SMTHHelper.LoadFavoriteBoardsNew();
+          if (boards != null && boards.size() > 0) {
+            observableEmitter.onNext(boards);
+          } else {
+            observableEmitter.onComplete();
+          }
+        }
+      });
+    } else if (board.isFolder()) {
+      // 用户在收藏夹里创建的目录(老接口, 新版可能已失效, 靠缓存兜底)
       network = Observable.create(new ObservableOnSubscribe<List<Board>>() {
         @Override public void subscribe(@NonNull ObservableEmitter<List<Board>> observableEmitter) throws Exception {
           List<Board> boards = SMTHHelper.LoadFavoriteBoardsInFolder(finalCurrentPath);

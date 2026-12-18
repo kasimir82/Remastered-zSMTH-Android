@@ -1357,39 +1357,26 @@ public class PostListActivity extends SMTHBaseActivity
   public void deletePost(Post post) {
     SMTHHelper helper = SMTHHelper.getInstance();
 
-    helper.wService.deletePost(mTopic.getBoardEngName(), post.getPostID()).map(new Function<ResponseBody, String>() {
-      @Override
-      public String apply(@NonNull ResponseBody responseBody) throws Exception {
-        try {
-          String response = SMTHHelper.DecodeResponseFromWWW(responseBody.bytes());
-          return SMTHHelper.parseDeleteResponse(response);
-        } catch (Exception e) {
-          Log.e(TAG, "call: " + Log.getStackTraceString(e));
-        }
-        return null;
-      }
-    }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread()).subscribe(new Observer<String>() {
-      @Override
-      public void onSubscribe(@NonNull Disposable disposable) {
+    // 2026-12 新版: 老 bbsdel.php 已 404, 改用 POST ajax_delete, 返回 AjaxResponse 看 ajax_st。
+    helper.wService.deletePost(mTopic.getBoardEngName(), post.getPostID())
+        .subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread())
+        .subscribe(new Observer<AjaxResponse>() {
+          @Override public void onSubscribe(@NonNull Disposable disposable) {}
 
-      }
+          @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
+            if (ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK) {
+              Toast.makeText(PostListActivity.this, ajaxResponse.getAjax_msg(), Toast.LENGTH_SHORT).show();
+            } else {
+              Toast.makeText(PostListActivity.this, "删除失败: " + ajaxResponse.getAjax_msg(), Toast.LENGTH_LONG).show();
+            }
+          }
 
-      @Override
-      public void onNext(@NonNull String s) {
-        Toast.makeText(PostListActivity.this, s, Toast.LENGTH_LONG).show();
-      }
+          @Override public void onError(@NonNull Throwable e) {
+            Toast.makeText(PostListActivity.this, "删除帖子失败！\n" + e.toString(), Toast.LENGTH_LONG).show();
+          }
 
-      @Override
-      public void onError(@NonNull Throwable e) {
-        Toast.makeText(PostListActivity.this, "删除帖子失败！\n" + e.toString(), Toast.LENGTH_LONG).show();
-
-      }
-
-      @Override
-      public void onComplete() {
-
-      }
-    });
+          @Override public void onComplete() {}
+        });
   }
 
   public void deleteTopic(Post post) {
