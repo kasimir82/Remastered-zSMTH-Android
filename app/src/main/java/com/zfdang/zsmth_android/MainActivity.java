@@ -48,6 +48,8 @@ import com.google.android.material.navigation.NavigationView;
 import com.mikepenz.aboutlibraries.LibsBuilder;
 import com.zfdang.SMTHApplication;
 import com.zfdang.zsmth_android.fresco.WrapContentDraweeView;
+import com.zfdang.zsmth_android.helpers.AjaxErrorHelper;
+import com.zfdang.zsmth_android.helpers.DiagLogger;
 import com.zfdang.zsmth_android.listeners.OnBoardFragmentInteractionListener;
 import com.zfdang.zsmth_android.listeners.OnMailInteractionListener;
 import com.zfdang.zsmth_android.listeners.OnTopicFragmentInteractionListener;
@@ -1133,8 +1135,13 @@ public class MainActivity extends SMTHBaseActivity
           @Override public void onClick(DialogInterface dialog, int which) {
             dialog.dismiss();
 
+            String favid = favoriteBoardFragment.getCurrentPathInString();
+            // 收藏夹根目录 getCurrentPathInString() 返回空串，会拼成 /nForum/fav/op/.json（405）；
+            // 新版接口根目录 id 必须显式传 "0"（与网页 JS favorites(0, {ac:'db',v:board}) 一致）。
+            if (TextUtils.isEmpty(favid)) favid = "0";
+            final String finalFavid = favid;
             SMTHHelper helper = SMTHHelper.getInstance();
-            helper.wService.manageFavoriteBoard(favoriteBoardFragment.getCurrentPathInString(), "db", board.getBoardEngName())
+            helper.wService.manageFavoriteBoard(finalFavid, "db", board.getBoardEngName())
                 .subscribeOn(Schedulers.io())
                 .observeOn(AndroidSchedulers.mainThread())
                 .subscribe(new Observer<AjaxResponse>() {
@@ -1143,6 +1150,10 @@ public class MainActivity extends SMTHBaseActivity
 
                   @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
                     Log.d(TAG, "onNext: " + ajaxResponse.toString());
+                    DiagLogger.log("Favorite",
+                        ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK ? "DEL_OK" : "DEL_FAIL",
+                        ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK ? DiagLogger.PASS : DiagLogger.FAIL,
+                        "favid=" + finalFavid + " board=" + board.getBoardEngName() + " " + ajaxResponse.getAjax_code() + " " + ajaxResponse.getAjax_msg());
                     if (ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK) {
                       Toast.makeText(MainActivity.this, ajaxResponse.getAjax_msg(), Toast.LENGTH_SHORT).show();
                       // 删除成功后自动刷新收藏夹：清缓存并从服务端重新加载(会保留本地拖拽顺序)
@@ -1150,12 +1161,21 @@ public class MainActivity extends SMTHBaseActivity
                         favoriteBoardFragment.RefreshFavoriteBoardsWithCache();
                       }
                     } else {
-                      Toast.makeText(MainActivity.this, ajaxResponse.toString(), Toast.LENGTH_LONG).show();
+                      Toast.makeText(MainActivity.this,
+                          TextUtils.isEmpty(ajaxResponse.getAjax_msg()) ? "删除收藏版面失败！" : ajaxResponse.getAjax_msg(),
+                          Toast.LENGTH_LONG).show();
                     }
                   }
 
                   @Override public void onError(@NonNull Throwable e) {
-                    Toast.makeText(MainActivity.this, "删除收藏版面失败！\n" + e.toString(), Toast.LENGTH_LONG).show();
+                    DiagLogger.log("Favorite", "DEL_ERROR", DiagLogger.FAIL,
+                        "favid=" + finalFavid + " board=" + board.getBoardEngName() + " " + e);
+                    // 非 2xx 也可能带标准 AjaxResponse body，取出服务端消息再提示。
+                    AjaxResponse errorResponse = AjaxErrorHelper.parse(e);
+                    String msg = errorResponse != null ? errorResponse.getAjax_msg() : AjaxErrorHelper.message(e, null);
+                    Toast.makeText(MainActivity.this,
+                        TextUtils.isEmpty(msg) ? "删除收藏版面失败！" : "删除收藏版面失败！\n" + msg,
+                        Toast.LENGTH_LONG).show();
                   }
 
                   @Override public void onComplete() {
