@@ -200,15 +200,33 @@ public class WebviewLoginClient extends WebViewClient {
                 + "  }"
                 + "  if(filled&&clicked||ticks>80){ clearInterval(timer); }"
                 + "},250);"
-                // 放大极验面板
+                // 极验浮层改造: 底部全宽大面板, 只显示验证码按钮区, 方便手指点。
+                // 注意极验 class 带哈希后缀(如 geetest_holder_6c2d00a7), 必须用属性选择器 [class*="..."]。
                 + "var css='[SMTH-geetest-zoom]';"
                 + "var st=document.getElementById(css);"
                 + "if(!st){st=document.createElement('style');st.id=css;"
-                + "st.textContent='dialog{padding:12px!important;max-width:96vw!important;width:96vw!important;} "
-                + "#geetest_login,.geetest_panel,.geetest_panel_box{width:100%!important;} "
-                + ".geetest_btn,.geetest_btn_box,.geetest_panel .geetest_btn{min-height:96px!important;line-height:96px!important;font-size:22px!important;width:100%!important;}';"
+                + "st.textContent='"
+                // dialog: 从居中小条改成底部全宽大面板
+                + "dialog[aria-label=\"登录验证\"]{position:fixed!important;left:0!important;right:0!important;"
+                + "bottom:0!important;top:auto!important;margin:0!important;"
+                + "width:100vw!important;max-width:100vw!important;min-height:230px!important;"
+                + "padding:20px 16px 36px!important;border-radius:20px 20px 0 0!important;"
+                + "background:#fff!important;box-shadow:0 -6px 24px rgba(0,0,0,.25)!important;} "
+                // 隐藏 dialog 自带的"取消"小按钮, 只留验证码区
+                + "dialog[aria-label=\"登录验证\"]>button{display:none!important;} "
+                // slot(外层280px容器): 满宽
+                + "dialog[aria-label=\"登录验证\"]>div:first-child{width:100%!important;min-height:150px!important;margin-bottom:0!important;} "
+                // geetest mount/holder: 满宽(覆盖 inline width:280px), 加高
+                + "#geetest_login{width:100%!important;} "
+                + "[class*=\"geetest_holder_\"]{width:100%!important;min-height:130px!important;} "
+                // 点击按钮区: 铺满整个 holder
+                + "[class*=\"geetest_btn_click_\"]{inset:0!important;min-height:130px!important;} "
+                + "[class*=\"geetest_content_\"]{min-height:130px!important;} "
+                + "[class*=\"geetest_tip_\"]{font-size:26px!important;line-height:130px!important;} "
+                // 验证面板(点按钮后弹出的图): 满宽
+                + "[class*=\"geetest_box_wrap_\"],[class*=\"geetest_box_\"]{width:100%!important;max-width:100%!important;}';"
                 + "document.head.appendChild(st);}"
-                + "L('PROBE_READY');"
+                + "L('PROBE_READY CSS_GEETEST');"
                 + "})();";
 
         try {
