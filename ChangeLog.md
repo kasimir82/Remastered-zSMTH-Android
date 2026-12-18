@@ -213,3 +213,4 @@
 - 修注销405: 本地cookie清除延后到服务端POST之后, 保证请求带cookie（v26.14.58）
 - 修注销405真因: POST补Content-Type:application/x-www-form-urlencoded（v26.14.59）
 - 视频附件播放行只对主楼生效, 其他楼层引用不误显示（v26.14.60）
+- 修正主楼判断: 主楼position="楼主"(firstNumber=0), 第1楼=1不算主楼（v26.14.61）
