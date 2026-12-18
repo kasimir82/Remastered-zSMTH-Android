@@ -583,15 +583,23 @@ public class SMTHHelper {
   }
 
   public static Observable<AjaxResponse> publishPost(String boardEngName, String subject, String content,
-      String signature,
-      String replyPostID) {
+      String signature, String replyPostID,
+      com.zfdang.zsmth_android.models.CaptchaProof proof) {
     // 2026-12 新版: 发新帖必须传 id=0, 传 null/空串会 404。
     // 回帖传目标主题id; 发新帖时 ComposePostActivity 的 getPostId() 为 null, 这里兜底。
     if (replyPostID == null || replyPostID.isEmpty()) {
       replyPostID = "0";
     }
+    // 2026-12-18: 发帖/回帖要求腾讯滑块验证码凭证(ticket/randstr), 否则 ajax_code:1103。
+    // (CDP抓包铁证: 网页端 ajax_post.json 带 ticket=terror_...&randstr=...)
+    String ticket = "", randstr = "";
+    if (proof != null) {
+      ticket = proof.ticket == null ? "" : proof.ticket;
+      randstr = proof.randstr == null ? "" : proof.randstr;
+    }
     SMTHHelper helper = SMTHHelper.getInstance();
-    return helper.wService.publishPost(boardEngName, subject, content, signature, replyPostID)
+    return helper.wService.publishPost(boardEngName, subject, content, signature, replyPostID,
+        ticket, randstr)
         .subscribeOn(Schedulers.io())
         .observeOn(Schedulers.io());
   }

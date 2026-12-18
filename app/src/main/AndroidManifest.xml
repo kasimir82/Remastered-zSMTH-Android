@@ -72,6 +72,11 @@
             android:hardwareAccelerated="true"
             android:configChanges="orientation|keyboardHidden|screenSize"></activity>
         <activity
+            android:name=".PostCaptchaActivity"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:hardwareAccelerated="true"
+            android:configChanges="orientation|keyboardHidden|screenSize" />
+        <activity
             android:name=".BoardTopicActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:label="@string/title_topic_list"

@@ -92,7 +92,8 @@ public interface SMTHWWWService {
     @Headers("X-Requested-With:XMLHttpRequest")
     @POST("/nForum/article/{boardEngName}/ajax_post.json")
     Observable<AjaxResponse> publishPost(@Path("boardEngName") String boardEngName, @Field("subject") String subject,
-                                         @Field("content") String content, @Field("signature") String signature, @Field("id") String id);
+                                         @Field("content") String content, @Field("signature") String signature, @Field("id") String id,
+                                         @Field("ticket") String ticket, @Field("randstr") String randstr);
 
     // http://www.newsmth.net/nForum/article/PocketLife/ajax_edit/2244172.json
     @FormUrlEncoded
