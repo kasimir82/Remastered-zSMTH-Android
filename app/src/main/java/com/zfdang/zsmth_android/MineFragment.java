@@ -369,6 +369,10 @@ public class MineFragment extends Fragment {
         break;
 
       case "mail":
+        // 显式回到收件箱: 否则之前点过"回复我的"后 folder 停留在 REPLY_LABEL,
+        // 再点"站内信"会错误地显示回复列表。
+        activity.mailListFragment.setCurrentFolder(MailListFragment.INBOX_LABEL);
+        MailListContent.clear();
         activity.onNavigationItemID(R.id.nav_mail);
         break;
 

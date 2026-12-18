@@ -126,9 +126,13 @@ public class MailContentActivity extends SMTHBaseActivity {
         "url=" + mMail.url + " -> " + mailUrl);
     helper.wService.getMailContent(mailUrl).map(new Function<AjaxResponse, Post>() {
       @Override public Post apply(@NonNull AjaxResponse ajaxResponse) throws Exception {
-        String msg = ajaxResponse.getAjax_msg();
-        if( !TextUtils.equals(msg, "操作成功")) {
-          throw new Exception(msg);
+        // 2026-12-18: 新版邮件详情接口 /nForum/mail/inbox/{id}.json 只返回
+        // {"ajax_st":1,"num":..,"type":..,"content":"..."}, 没有 ajax_msg 字段。
+        // 旧代码判断 ajax_msg=="操作成功" → msg=null → 抛 Exception(null) → 内容显示 null。
+        // 改用 ajax_st 判断成功(与新版其它接口一致)。
+        if (ajaxResponse == null || ajaxResponse.getAjax_st() != AjaxResponse.AJAX_RESULT_OK) {
+          String msg = ajaxResponse == null ? "" : ajaxResponse.getAjax_msg();
+          throw new Exception(TextUtils.isEmpty(msg) ? "读取邮件内容失败" : msg);
         }
         mPostGroupId = ajaxResponse.getGroup_id();
         return SMTHHelper.ParseMailContentFromWWW(ajaxResponse.getContent());
