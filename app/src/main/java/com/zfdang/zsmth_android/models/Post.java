@@ -235,7 +235,12 @@ public class Post {
           // other attachment, add link for downloading
           String downloadURL = a.attr("href");
           downloadURL = SMTHHelper.preprocessSMTHImageURL(downloadURL);
-          if (downloadURL.contains("/nForum/att/")) {
+          // 2026-12-18: 可下载附件(视频播放行)只对主楼(第1楼)生效。
+          // 其它楼层引用楼主的图/附件链接时也会被解析成 /nForum/att/ 链接,
+          // 若照样生成播放按钮会误显示。非主楼一律按普通链接追加文本处理。
+          boolean isFirstFloor = com.zfdang.zsmth_android.helpers.ReadProgressManager.firstNumber(position) == 1
+              || (position != null && position.contains("楼主"));
+          if (isFirstFloor && downloadURL.contains("/nForum/att/")) {
             // mp4 等非图片附件：不再把 URL 塞成正文，改为占位符 + 可点击附件行
             Attachment attach = new Attachment(downloadURL, downloadURL);
             attach.setType(Attachment.ATTACHMENT_TYPE_DOWNLOADABLE);
