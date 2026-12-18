@@ -79,10 +79,13 @@ public class PostCaptchaActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         }
 
+        TextView hintText = findViewById(R.id.webview_login_hint_text);
+        if (hintText != null) hintText.setText("发帖验证：请完成下方腾讯验证码，验证后自动发帖");
         TextView hint = findViewById(R.id.webview_login_hint_close);
         if (hint != null) hint.setOnClickListener(v -> finish());
 
         mWebView = findViewById(R.id.webview_login);
+        scheduleTimeout();
         try {
             android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
             cm.setAcceptCookie(true);
@@ -123,7 +126,7 @@ public class PostCaptchaActivity extends Activity {
                 super.onPageFinished(view, url);
                 com.zfdang.zsmth_android.helpers.DiagLogger.log("PostCaptcha", "PAGE_FINISHED",
                     com.zfdang.zsmth_android.helpers.DiagLogger.PASS, String.valueOf(url));
-                if (url == null || !url.contains("newsmth.net")) return;
+                // 页面是自构造空白 HTML, 无条件注入即可
                 injectCaptchaJs(view);
             }
             @Override public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
@@ -133,7 +136,42 @@ public class PostCaptchaActivity extends Activity {
             }
         });
 
-        mWebView.loadUrl("https://www2.newsmth.net/");
+        loadCaptchaPage();
+    }
+
+    /**
+     * 加载自构造的空白验证页。
+     * 不能用 www2 首页: 它有严格 CSP(script-src 不含 ssl.captcha.qq.com), 会拦截 TCaptcha.js。
+     * baseURL 仍用 www2 提供合法 origin, 但页面内容是我们自己的(无 CSP meta), 脚本可正常加载。
+     */
+    private void loadCaptchaPage() {
+        if (mWebView == null) return;
+        String html = "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "</head><body style='margin:0;background:#fff;'>"
+            + "<div style='padding:24px;color:#666;font-size:15px;text-align:center;'>正在加载发帖验证码…</div>"
+            + "</body></html>";
+        mWebView.loadDataWithBaseURL("https://www2.newsmth.net/", html, "text/html", "UTF-8", null);
+    }
+
+    /** 超时兜底: 验证码 JS 加载失败/网络不通时不能卡死, 12 秒后弹重试对话框 */
+    private void scheduleTimeout() {
+        handler.postDelayed(() -> {
+            if (proofReceived || isFinishing()) return;
+            com.zfdang.zsmth_android.helpers.DiagLogger.log("PostCaptcha", "TIMEOUT",
+                com.zfdang.zsmth_android.helpers.DiagLogger.FAIL, "captcha not complete in 12s");
+            new android.app.AlertDialog.Builder(PostCaptchaActivity.this)
+                .setTitle("验证加载失败")
+                .setMessage("验证码未能加载（网络问题）。请检查网络后重试，或取消发帖。")
+                .setPositiveButton("重试", (d, w) -> {
+                    loadCaptchaPage();  // 重新加载自构造页面(不能 reload, 否则会回到有CSP的www2首页)
+                    scheduleTimeout(); // 重试后重新计时
+                })
+                .setNegativeButton("取消", (d, w) -> finish())
+                .setOnCancelListener(d -> finish())
+                .setCancelable(false)
+                .show();
+        }, 12000);
     }
 
     /**
@@ -146,6 +184,9 @@ public class PostCaptchaActivity extends Activity {
         final String APPID = "2068091125";
         final String js = "javascript:(function(){"
             + "var L=function(m){console.log('[SMTH] '+m);};"
+            // 清空 mainpage 内容(已登录时 www2 首页会跳 #!mainpage, 满屏广告), 只留验证码浮层。
+            // 腾讯验证码是独立浮层, show() 时动态插入 body, 不依赖页面原有内容。
+            + "try{document.body.innerHTML='<div style=\"padding:24px;color:#666;font-size:15px;text-align:center;\">正在加载发帖验证码…</div>';document.body.style.background='#fff';}catch(e){L('CLEAR_ERR '+e);}"
             + "function show(){"
             + "  try{"
             + "    L('TCAPTCHA_SHOW');"
