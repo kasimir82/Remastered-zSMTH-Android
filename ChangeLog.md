@@ -212,3 +212,4 @@
 - 修服务端注销: 改POST+ajax_session确认真注销; 三件套存SharedPreferences(多条+时间戳+清12h前)（v26.14.57）
 - 修注销405: 本地cookie清除延后到服务端POST之后, 保证请求带cookie（v26.14.58）
 - 修注销405真因: POST补Content-Type:application/x-www-form-urlencoded（v26.14.59）
+- 视频附件播放行只对主楼生效, 其他楼层引用不误显示（v26.14.60）
