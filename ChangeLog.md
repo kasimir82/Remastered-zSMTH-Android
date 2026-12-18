@@ -209,3 +209,6 @@
 - 修复注销: 主动清本地三件套cookie, 忽略失效的服务端logout API（v26.14.54）
 - 极验浮层改底部全宽大按钮(属性选择器匹配带哈希class)（v26.14.55）
 - 修复信息流设置看不到版面: 收藏夹接口改用新版fav/0.json（v26.14.56）
+- 修服务端注销: 改POST+ajax_session确认真注销; 三件套存SharedPreferences(多条+时间戳+清12h前)（v26.14.57）
+- 修注销405: 本地cookie清除延后到服务端POST之后, 保证请求带cookie（v26.14.58）
+- 修注销405真因: POST补Content-Type:application/x-www-form-urlencoded（v26.14.59）

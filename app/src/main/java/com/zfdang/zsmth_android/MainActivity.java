@@ -896,6 +896,10 @@ public class MainActivity extends SMTHBaseActivity
       if (done[0]) return;
       done[0] = true;
       handler.removeCallbacksAndMessages(null);
+      // 服务端注销请求已结束(成功/失败/超时), 此时才清本地三件套 cookie。
+      // 不能提前清: POST ajax_logout.json 需要带当前 cookie 才能让服务端终止会话,
+      // 否则服务端看到未登录请求返回405 → 会话残留 → "账号过多"。
+      com.zfdang.zsmth_android.WebviewCookieHandler.clearUtmpTriple("user logout finished");
       if (onDone != null) onDone.run();
     };
     if (onDone != null) {
@@ -912,15 +916,39 @@ public class MainActivity extends SMTHBaseActivity
           }
 
           @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
+            // 2026-12-18: POST 注销返回 ajax_st=1 即服务端已终止会话。
+            // 再查一次 ajax_session 确认(id=guest / is_login=false), 写日志便于核实"真的注销了"。
+            boolean apiOk = ajaxResponse != null && ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK;
+            com.zfdang.zsmth_android.helpers.DiagLogger.log("Logout", "SERVER_RESULT",
+                com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
+                "ajax_st=" + (ajaxResponse == null ? "null" : ajaxResponse.getAjax_st())
+                    + " msg=" + (ajaxResponse == null ? "" : ajaxResponse.getAjax_msg()));
+            if (apiOk) {
+              SMTHHelper.getInstance().wService.queryActiveUserStatus()
+                  .subscribeOn(Schedulers.io())
+                  .observeOn(AndroidSchedulers.mainThread())
+                  .subscribe(status -> {
+                    boolean loggedOut = status == null || !status.is_login()
+                        || "guest".equalsIgnoreCase(status.getId());
+                    com.zfdang.zsmth_android.helpers.DiagLogger.log("Logout",
+                        loggedOut ? "VERIFY_OK" : "VERIFY_FAIL",
+                        loggedOut ? com.zfdang.zsmth_android.helpers.DiagLogger.PASS
+                                  : com.zfdang.zsmth_android.helpers.DiagLogger.FAIL,
+                        "after logout: id=" + (status == null ? "null" : status.getId())
+                            + " is_login=" + (status == null ? "null" : status.is_login()));
+                  }, verifyErr -> com.zfdang.zsmth_android.helpers.DiagLogger.log("Logout",
+                      "VERIFY_ERR", com.zfdang.zsmth_android.helpers.DiagLogger.FAIL,
+                      String.valueOf(verifyErr)));
+            }
             Toast.makeText(MainActivity.this, "已退出登录", Toast.LENGTH_SHORT).show();
             finish.run();
           }
 
           @Override public void onError(@NonNull Throwable e) {
-            // 2026-12-18: 新版 ajax_logout.json 已失效(GET 404), 服务端注销不可用。
-            // 本地注销(onUserLogout 清cookie+状态)已完成, 这里不再提示"失败"误导用户。
-            com.zfdang.zsmth_android.helpers.DiagLogger.log("Logout", "SERVER_SKIP",
-                com.zfdang.zsmth_android.helpers.DiagLogger.PASS, "local logout done, server api failed: " + e);
+            // 服务端注销失败(网络/接口异常): 本地注销(onUserLogout 清cookie+状态)已完成。
+            // 记录日志供排查, 不弹"失败"误导用户(本地已退出), 但要提醒可能需要在网页端确认会话。
+            com.zfdang.zsmth_android.helpers.DiagLogger.log("Logout", "SERVER_FAIL",
+                com.zfdang.zsmth_android.helpers.DiagLogger.FAIL, "server logout error: " + e);
             Toast.makeText(MainActivity.this, "已退出登录", Toast.LENGTH_SHORT).show();
             finish.run();
           }

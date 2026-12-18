@@ -73,6 +73,14 @@ public final class TripleLogReader {
    */
   public static java.util.List<Triple> readAllValidTriples() {
     java.util.List<Triple> triples = new java.util.ArrayList<>();
+
+    // 2026-12-18 起优先读 SharedPreferences(TripleStore), 不受日志被清空影响。
+    // 日志仍作为兼容回退(老版本遗留 / 刚升级还没写 SP 的场景), 两源按 KEY+NUM 合并去重。
+    java.util.List<Triple> stored = TripleStore.readAll();
+    for (Triple t : stored) {
+      triples.add(t);
+    }
+
     File dir = com.zfdang.SMTHApplication.getAppContext().getFilesDir();
     File logFile = new File(dir, DiagLogger.FILE_NAME);
     if (!logFile.exists()) return triples;

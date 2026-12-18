@@ -306,6 +306,8 @@ public class SilentLoginHelper {
             DiagLogger.log("SilentLogin", "SUCCESS_KEY_CHANGED", DiagLogger.PASS,
                 "userId=" + userId + " KEY " + baselineKey + " -> " + currentKey
                     + " | " + readUtmpTriple());
+            // 同步落盘三件套到 SharedPreferences(带时间戳)
+            TripleStore.save(userId, UtmpCookie.readKey(COOKIE_URL), UtmpCookie.readNum(COOKIE_URL));
             android.util.Log.d(LoginThrottle.TAG_DBG, "SilentLogin SUCCESS(keyChanged) userId=" + userId);
             LoginThrottle.onSilentLoginSuccess(userId);
             finish(holder, callback, done, true, pollRunnable, watchdog);

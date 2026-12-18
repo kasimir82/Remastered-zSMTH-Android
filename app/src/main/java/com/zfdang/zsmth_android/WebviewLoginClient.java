@@ -320,6 +320,10 @@ public class WebviewLoginClient extends WebViewClient {
             com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
             "userId=" + okUser + " | "
                 + com.zfdang.zsmth_android.helpers.SilentLoginHelper.readUtmpTriple());
+        // 同步落盘到 SharedPreferences(带时间戳), 不受日志被清空影响, 供"恢复UTMP并注销"使用
+        String okKey = com.zfdang.zsmth_android.helpers.UtmpCookie.readKey(COOKIE_URL);
+        String okNum = com.zfdang.zsmth_android.helpers.UtmpCookie.readNum(COOKIE_URL);
+        com.zfdang.zsmth_android.helpers.TripleStore.save(okUser, okKey, okNum);
         com.zfdang.zsmth_android.helpers.LoginStateManager.onLoginSuccess(okUser);
         try {
             Intent resultIntent = new Intent();

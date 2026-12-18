@@ -24,9 +24,14 @@ public interface SMTHWWWService {
 
     // 登录统一走 WebView(https://www.newsmth.net/index.html 填表)，
     // 不再用 nForum ajax_login.json：水木对纯密码登录要求验证码，实测被拒。
-    // {"ajax_st":1,"ajax_code":"0005","ajax_msg":"操作成功"}
-    @Headers("X-Requested-With:XMLHttpRequest")
-    @GET("/nForum/user/ajax_logout.json")
+    // 2026-12-18: 水木新版注销必须用 POST + Content-Type: application/x-www-form-urlencoded。
+    // 实测: POST 带全部header但缺 Content-Type → 405; 加上 → 200 + is_login:false + Set-Cookie 清空UTMP。
+    // (X-Requested-With / X-NForum-Desktop:85 / Origin / Referer 由 @Headers + OkHttp拦截器提供)
+    @Headers({
+        "X-Requested-With:XMLHttpRequest",
+        "Content-Type:application/x-www-form-urlencoded; charset=UTF-8"
+    })
+    @POST("/nForum/user/ajax_logout.json")
     Observable<AjaxResponse> logout();
 
     // 新版收藏夹(2026-12 水木改版): 老 bbsfav.php 已废弃(www2 404/www 502)。
