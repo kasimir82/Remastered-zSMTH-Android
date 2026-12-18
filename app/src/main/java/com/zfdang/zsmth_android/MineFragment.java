@@ -266,7 +266,7 @@ public class MineFragment extends Fragment {
   private void handleRestoreUtmpAndLogout(MainActivity activity) {
     java.util.List<TripleLogReader.Triple> all = TripleLogReader.readAllValidTriples();
     if (all == null || all.isEmpty()) {
-      Toast.makeText(activity, "日志中未找到有效的三件套", Toast.LENGTH_SHORT).show();
+      Toast.makeText(activity, "未找到有效的三件套（12小时内无登录记录）", Toast.LENGTH_SHORT).show();
       com.zfdang.zsmth_android.helpers.DiagLogger.log("MineFragment", "RESTORE_UTMP",
           com.zfdang.zsmth_android.helpers.DiagLogger.FAIL, "no valid triple in log");
       return;
