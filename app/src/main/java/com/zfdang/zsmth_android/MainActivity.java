@@ -667,20 +667,31 @@ public class MainActivity extends SMTHBaseActivity
     // 由设置开关决定显示哪个。当前停在任一根页面时按返回键应直接双击退出，
     // 不能硬编码跳回 hotTopicFragment（否则从新版信息流返回会冒出旧版十大页面）。
     if (fragment != hotTopicFragment && fragment != feedFragment) {
-      // 优先回到当前底栏标签对应的页面（例如从「我的」进入站内信/关于后返回，应回到「我的」）
+      int tab = SMTHApplication.currentTabId;
+      // 已经在当前底栏标签的根页面: 直接双击退出, 不要再 replace 到别的 tab。
+      // (修复: 原来从「我的」按返回会落入默认分支跳到版面页面)
+      boolean atRoot = (tab == R.id.nav_mine && fragment == mineFragment)
+          || (tab == R.id.nav_all_boards && fragment == hotTopicFragment)
+          || (tab == R.id.nav_favorite && fragment == favoriteBoardFragment)
+          || (tab == R.id.nav_guidance && (fragment == feedFragment || fragment == hotTopicFragment));
+      if (atRoot) {
+        DoubleBackToExit();
+        return;
+      }
+
+      // 从当前 tab 进入了子页面(站内信/关于/所有版面等): 返回到当前 tab 的根页面
       Fragment target = hotTopicFragment;
       String title = "首页导读";
-      int tab = SMTHApplication.currentTabId;
-      if (tab == R.id.nav_mine && fragment != mineFragment) {
+      if (tab == R.id.nav_mine) {
         target = mineFragment;
         title = "我的";
-      } else if (tab == R.id.nav_all_boards && fragment != hotTopicFragment) {
+      } else if (tab == R.id.nav_all_boards) {
         target = hotTopicFragment;
         title = "版面";
-      } else if (tab == R.id.nav_favorite && fragment != favoriteBoardFragment) {
+      } else if (tab == R.id.nav_favorite) {
         target = favoriteBoardFragment;
         title = "收藏夹";
-      } else if (tab == R.id.nav_guidance && fragment != feedFragment) {
+      } else if (tab == R.id.nav_guidance) {
         target = feedFragment;
         title = "信息流";
       }
@@ -901,11 +912,16 @@ public class MainActivity extends SMTHBaseActivity
           }
 
           @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
-            Toast.makeText(MainActivity.this, ajaxResponse.getAjax_msg(), Toast.LENGTH_LONG).show();
+            Toast.makeText(MainActivity.this, "已退出登录", Toast.LENGTH_SHORT).show();
+            finish.run();
           }
 
           @Override public void onError(@NonNull Throwable e) {
-            Toast.makeText(MainActivity.this, "退出登录失败!\n" + e.toString(), Toast.LENGTH_LONG).show();
+            // 2026-12-18: 新版 ajax_logout.json 已失效(GET 404), 服务端注销不可用。
+            // 本地注销(onUserLogout 清cookie+状态)已完成, 这里不再提示"失败"误导用户。
+            com.zfdang.zsmth_android.helpers.DiagLogger.log("Logout", "SERVER_SKIP",
+                com.zfdang.zsmth_android.helpers.DiagLogger.PASS, "local logout done, server api failed: " + e);
+            Toast.makeText(MainActivity.this, "已退出登录", Toast.LENGTH_SHORT).show();
             finish.run();
           }
 

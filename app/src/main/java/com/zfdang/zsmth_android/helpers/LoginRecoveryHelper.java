@@ -11,9 +11,8 @@ import com.zfdang.zsmth_android.WebviewLoginActivity;
  * 「服务端返回未登录/需阅读验证」的统一恢复入口。
  * 点帖子(PostListActivity)与点版面(BoardTopicActivity)都走这里，避免两条路径行为不一致。
  *
- * 方案C：
- *  - user_online=false(之前登录失败已停自动登录)：直接弹手动登录框，不再做注定被挡的静默登录
- *  - user_online=true：先后台静默重登，成功则调用 onReload 无感恢复；失败/需验证码才转手动登录
+ * 2026-12-18 改版: 水木登录加了极验 GeeTest v4(必须真人点), 静默登录注定超时失败。
+ * 因此三件套失效时一律直接弹手动登录框, 不再走静默登录空转。
  */
 public final class LoginRecoveryHelper {
   private LoginRecoveryHelper() {}
@@ -48,19 +47,9 @@ public final class LoginRecoveryHelper {
     }
     sLastAttempt = now;
 
-    // 方案C核心：已停自动登录 → 静默登录必被挡，直接弹手动登录框
-    if (LoginStateManager.isUserLoggedOut()) {
-      android.util.Log.d(LoginThrottle.TAG_DBG, "LoginRecovery[" + where + "] USER_LOGGED_OUT -> direct manual login dialog");
-      showLoginDialog(activity, "登录已过期，请重新登录");
-      return;
-    }
-
-    // 统一走 LoginManager.autoLogin： Toast / 判断 / 全局态同步都在那里，
-    // 这里只保留"成功后刷新当前页面"的业务回调(点帖子/版面专属)。
-    LoginManager.autoLogin(where, userId -> {
-      if (activity.isFinishing() || activity.isDestroyed()) return;
-      if (onReload != null) onReload.run();
-    });
+    // 极验时代: 静默登录过不了极验, 一律直接弹手动登录框, 让用户真人点极验。
+    android.util.Log.d(LoginThrottle.TAG_DBG, "LoginRecovery[" + where + "] -> direct manual login (geetest era)");
+    showLoginDialog(activity, "登录已过期，请重新登录");
   }
 
   private static void showLoginDialog(Activity activity, String message) {
