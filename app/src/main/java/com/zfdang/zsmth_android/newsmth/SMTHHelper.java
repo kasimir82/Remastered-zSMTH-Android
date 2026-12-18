@@ -1406,6 +1406,42 @@ public class SMTHHelper {
     }
   }
 
+  /**
+   * 新版收藏夹(2026-12 水木改版): 老 bbsfav.php 已废弃, 改用 /nForum/fav/0.json。
+   * 返回扁平 JSON 数组, 每项 name=英文版名, description=中文名, class=分类, manager=版主, type=board。
+   * 该方法同步执行(供信息流设置后台线程调用), 失败返回空列表。
+   */
+  public static List<Board> LoadFavoriteBoardsNew() {
+    List<Board> results = new ArrayList<>();
+    try {
+      String json = SMTHHelper.getInstance().wService.getFavoriteBoardsNew()
+          .blockingFirst().string();
+      com.google.gson.JsonArray arr = new com.google.gson.JsonParser().parse(json).getAsJsonArray();
+      for (int i = 0; i < arr.size(); i++) {
+        com.google.gson.JsonObject obj = arr.get(i).getAsJsonObject();
+        String type = obj.has("type") ? obj.get("type").getAsString() : "";
+        if (!"board".equals(type)) {
+          continue;
+        }
+        String eng = obj.has("name") ? obj.get("name").getAsString() : null;
+        if (TextUtils.isEmpty(eng)) {
+          continue;
+        }
+        String chs = obj.has("description") ? obj.get("description").getAsString() : "";
+        String category = obj.has("class") ? obj.get("class").getAsString() : "";
+        String moderator = obj.has("manager") ? obj.get("manager").getAsString() : "";
+        Board board = new Board();
+        board.initAsBoard(eng, chs, category, moderator);
+        results.add(board);
+      }
+      SaveBoardListToCache(results, BOARD_TYPE_FAVORITE, "");
+      Log.d(TAG, "LoadFavoriteBoardsNew: " + results.size() + " boards");
+    } catch (Exception e) {
+      Log.e(TAG, "LoadFavoriteBoardsNew failed: " + e);
+    }
+    return results;
+  }
+
   public static List<Board> LoadFavoriteBoardsInFolder(final String path) {
     Iterable<Board> its = SMTHHelper.getInstance().wService.getFavoriteBoardsInFolder(path)
         .flatMap(new Function<ResponseBody, Observable<Board>>() {
