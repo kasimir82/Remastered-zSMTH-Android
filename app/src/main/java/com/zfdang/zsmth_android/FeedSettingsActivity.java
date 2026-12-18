@@ -126,43 +126,18 @@ public class FeedSettingsActivity extends SMTHBaseActivity {
     }
   }
 
-  /** 收藏夹可能有一层目录，这里把根层版面 + 目录里的一层版面都收进来 */
+  /** 从新版收藏夹接口(/nForum/fav/0.json)加载所有收藏版面。老 bbsfav.php 已废弃。 */
   private List<Board> collectFavoriteBoards() {
     List<Board> result = new ArrayList<>();
     Set<String> added = new HashSet<>();
 
     try {
-      List<Board> roots = SMTHHelper.LoadFavoriteBoardsInFolder("");
-      if (roots == null || roots.isEmpty()) {
-        return result;
-      }
-
-      for (Board board : roots) {
-        if (board != null && board.isBoard() && board.getBoardEngName() != null && added.add(board.getBoardEngName())) {
-          result.add(board);
-        }
-      }
-
-      for (Board board : roots) {
-        if (board == null) {
-          continue;
-        }
-        List<Board> children = null;
-        try {
-          if (board.isFolder()) {
-            children = SMTHHelper.LoadFavoriteBoardsInFolder(board.getFolderID());
-          } else if (board.isSection()) {
-            children = SMTHHelper.LoadFavoriteBoardsInSection(board.getSectionID());
-          }
-        } catch (Exception e) {
-          Log.e(TAG, "collectFavoriteBoards: " + Log.getStackTraceString(e));
-        }
-        if (children == null) {
-          continue;
-        }
-        for (Board child : children) {
-          if (child != null && child.isBoard() && child.getBoardEngName() != null && added.add(child.getBoardEngName())) {
-            result.add(child);
+      List<Board> boards = SMTHHelper.LoadFavoriteBoardsNew();
+      if (boards != null) {
+        for (Board board : boards) {
+          if (board != null && board.isBoard() && board.getBoardEngName() != null
+              && added.add(board.getBoardEngName())) {
+            result.add(board);
           }
         }
       }

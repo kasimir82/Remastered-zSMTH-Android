@@ -29,6 +29,14 @@ public interface SMTHWWWService {
     @GET("/nForum/user/ajax_logout.json")
     Observable<AjaxResponse> logout();
 
+    // 新版收藏夹(2026-12 水木改版): 老 bbsfav.php 已废弃(www2 404/www 502)。
+    // https://www2.newsmth.net/nForum/fav/0.json
+    // 返回 JSON 数组: [{"name":"AutoWorld","description":"汽车世界","class":"[生活]",
+    //                  "manager":"...","type":"board", ...}, ...]
+    @Headers("X-Requested-With:XMLHttpRequest")
+    @GET("/nForum/fav/0.json")
+    Observable<ResponseBody> getFavoriteBoardsNew();
+
     // 用户在收藏夹里创建的目录
     // http://www.newsmth.net/bbsfav.php?select=1
     @GET("/bbsfav.php")
