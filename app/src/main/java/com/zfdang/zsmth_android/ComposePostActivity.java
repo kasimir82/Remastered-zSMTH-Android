@@ -93,6 +93,10 @@ public class ComposePostActivity extends SMTHBaseActivity {
   // 触发敏感词时的原始正文（转换失败/取消时可恢复）
   private String blockedOriginalContent;
 
+  // 2026-12-18: 发帖/回帖极验凭证(ajax_post 要求, 否则 1103)。点发送先弹极验窗口拿 proof。
+  private com.zfdang.zsmth_android.models.CaptchaProof mCaptchaProof;
+  private static final int REQ_POST_CAPTCHA = 9601;
+
   private File cameraAttachment;
   private boolean importingImages;
   private boolean reportSending;
@@ -651,6 +655,18 @@ public class ComposePostActivity extends SMTHBaseActivity {
       return;
     }
 
+    // 2026-12-18: 发帖/回帖(非站内信)要求 GeeTest 凭证, 否则 ajax_code:1103。
+    // 先弹极验窗口让用户点一次, 拿到 proof 后再走下面的发帖流程。
+    boolean needCaptcha = mPostContext != null
+        && (mPostContext.getComposingMode() == ComposePostContext.MODE_NEW_POST
+            || mPostContext.getComposingMode() == ComposePostContext.MODE_REPLY_POST);
+    if (needCaptcha && mCaptchaProof == null) {
+      com.zfdang.zsmth_android.helpers.DiagLogger.log("PostCaptcha", "REQUEST",
+          com.zfdang.zsmth_android.helpers.DiagLogger.PASS, "open captcha window before publish");
+      startActivityForResult(new Intent(this, PostCaptchaActivity.class), REQ_POST_CAPTCHA);
+      return;
+    }
+
     reportSending = isChildSafetyReport();
     postPublishResult = AjaxResponse.AJAX_RESULT_OK;
     postPublishMessage = "";
@@ -725,7 +741,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
     } else if (mPostContext.getComposingMode() == ComposePostContext.MODE_NEW_POST
         || mPostContext.getComposingMode() == ComposePostContext.MODE_REPLY_POST) {
       resp2 =
-          SMTHHelper.publishPost(mPostContext.getBoardEngName(), mTitle.getText().toString(), postContent, "0", mPostContext.getPostId());
+          SMTHHelper.publishPost(mPostContext.getBoardEngName(), mTitle.getText().toString(), postContent, "0", mPostContext.getPostId(), mCaptchaProof);
     } else if (mPostContext.getComposingMode() == ComposePostContext.MODE_EDIT_POST) {
       postContent = mContent.getText().toString();
       if (Settings.getInstance().bUseSignature()) {
@@ -870,5 +886,26 @@ public class ComposePostActivity extends SMTHBaseActivity {
         })
         .create()
         .show();
+  }
+
+  /** 极验窗口回传 proof 后自动继续发帖 */
+  @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+    super.onActivityResult(requestCode, resultCode, data);
+    if (requestCode != REQ_POST_CAPTCHA) return;
+    if (resultCode == RESULT_OK && data != null) {
+      mCaptchaProof = data.getParcelableExtra(PostCaptchaActivity.EXTRA_PROOF);
+      if (mCaptchaProof != null && mCaptchaProof.isValid()) {
+        com.zfdang.zsmth_android.helpers.DiagLogger.log("PostCaptcha", "RETRY_PUBLISH",
+            com.zfdang.zsmth_android.helpers.DiagLogger.PASS, mCaptchaProof.toString());
+        // 极验成功, 自动重发(此时 mCaptchaProof 非空, 不会再次弹极验)
+        doPublishPost();
+        // proof 一次性使用, 发帖请求已发出即清空, 下次发帖需重新验证
+        mCaptchaProof = null;
+      } else {
+        Toast.makeText(this, "极验未通过，请重试", Toast.LENGTH_SHORT).show();
+      }
+    } else {
+      Toast.makeText(this, "已取消极验，未发帖", Toast.LENGTH_SHORT).show();
+    }
   }
 }
