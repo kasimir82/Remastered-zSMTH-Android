@@ -12,6 +12,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.appcompat.widget.Toolbar;
 
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -21,6 +22,8 @@ import android.widget.Toast;
 
 import com.jude.swipbackhelper.SwipeBackHelper;
 import com.zfdang.SMTHApplication;
+import com.zfdang.zsmth_android.helpers.AjaxErrorHelper;
+import com.zfdang.zsmth_android.helpers.DiagLogger;
 import com.zfdang.zsmth_android.helpers.RecyclerViewUtil;
 import com.zfdang.zsmth_android.listeners.EndlessRecyclerOnScrollListener;
 import com.zfdang.zsmth_android.listeners.OnTopicFragmentInteractionListener;
@@ -235,8 +238,9 @@ public class BoardTopicActivity extends SMTHBaseActivity
             popup.initPopupWindow(this);
             popup.showAtLocation(mRecyclerView, Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL, 0, 0);
         } else if (id == R.id.board_topic_action_favorite) {
+            final String boardName = this.mBoard.getBoardEngName();
             SMTHHelper helper = SMTHHelper.getInstance();
-            helper.wService.manageFavoriteBoard("0", "ab", this.mBoard.getBoardEngName())
+            helper.wService.manageFavoriteBoard("0", "ab", boardName)
                     .subscribeOn(Schedulers.io())
                     .observeOn(AndroidSchedulers.mainThread())
                     .subscribe(new Observer<AjaxResponse>() {
@@ -248,18 +252,33 @@ public class BoardTopicActivity extends SMTHBaseActivity
                         @Override
                         public void onNext(@NonNull AjaxResponse ajaxResponse) {
                             Log.d(TAG, "onNext: " + ajaxResponse.toString());
+                            DiagLogger.log("Favorite",
+                                    ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK ? "ADD_OK" : "ADD_FAIL",
+                                    ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK ? DiagLogger.PASS : DiagLogger.FAIL,
+                                    "board=" + boardName + " " + ajaxResponse.getAjax_code() + " " + ajaxResponse.getAjax_msg());
                             if (ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK) {
                                 Toast.makeText(BoardTopicActivity.this, ajaxResponse.getAjax_msg() + "\n请手动刷新收藏夹！", Toast.LENGTH_SHORT).show();
                             } else {
-                                Toast.makeText(BoardTopicActivity.this, ajaxResponse.toString(), Toast.LENGTH_LONG).show();
+                                showFavoriteError(ajaxResponse.getAjax_code(), ajaxResponse.getAjax_msg());
                             }
 
                         }
 
                         @Override
                         public void onError(@NonNull Throwable e) {
-                            Toast.makeText(BoardTopicActivity.this, "收藏版面失败！\n" + e.toString(), Toast.LENGTH_LONG).show();
-
+                            DiagLogger.log("Favorite", "ADD_ERROR", DiagLogger.FAIL,
+                                    "board=" + boardName + " " + e);
+                            // 新版服务端对"已收藏"等非 2xx 业务失败返回 409 + AjaxResponse JSON；
+                            // Retrofit 会直接走 onError，这里要把服务端消息还原出来。
+                            AjaxResponse errorResponse = AjaxErrorHelper.parse(e);
+                            if (errorResponse != null) {
+                                DiagLogger.log("Favorite", "ADD_ERROR_BODY", DiagLogger.FAIL,
+                                        "board=" + boardName + " " + errorResponse.getAjax_code() + " " + errorResponse.getAjax_msg());
+                                showFavoriteError(errorResponse.getAjax_code(), errorResponse.getAjax_msg());
+                            } else {
+                                Toast.makeText(BoardTopicActivity.this,
+                                        "收藏版面失败！\n" + AjaxErrorHelper.message(e, null), Toast.LENGTH_LONG).show();
+                            }
                         }
 
                         @Override
@@ -269,6 +288,17 @@ public class BoardTopicActivity extends SMTHBaseActivity
                     });
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    /** 收藏失败提示：0501=服务端判定该版面已在收藏夹中，直接给友好提示，不弹异常堆栈。 */
+    private void showFavoriteError(String code, String msg) {
+        String text;
+        if ("0501".equals(code)) {
+            text = "该版面已在收藏夹中";
+        } else {
+            text = TextUtils.isEmpty(msg) ? "收藏版面失败！" : "收藏版面失败！\n" + msg;
+        }
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
     @Override
