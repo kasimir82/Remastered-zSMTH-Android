@@ -9,10 +9,12 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import android.text.TextUtils;
+import android.view.GestureDetector;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -68,6 +70,9 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
   private int colorNormal;
   private int colorBlue;
 
+  // 右滑返回「我的」：邮件列表是 MainActivity 里的 Fragment，不走 Activity 的 SwipeBackHelper
+  private GestureDetector mSwipeBackDetector = null;
+
   private String currentFolder = INBOX_LABEL;
   private int currentPage;
 
@@ -88,7 +93,48 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
   @Override public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
     View view = inflater.inflate(R.layout.fragment_mail_list, container, false);
 
+    // 右滑返回「我的」：从屏幕左边缘向右滑，触发 MainActivity 的返回逻辑。
+    // 只识别起点在左边缘且明显向右的滑动，避免与列表左滑删除、上下滚动冲突。
+    final android.content.Context ctx = view.getContext();
+    mSwipeBackDetector = new GestureDetector(ctx, new GestureDetector.SimpleOnGestureListener() {
+      @Override public boolean onDown(MotionEvent e) {
+        return true; // 必须返回 true 才能收到 onFling/onScroll
+      }
+
+      @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
+        if (e1 == null || e2 == null) return false;
+        float dx = e2.getX() - e1.getX();
+        float dy = e2.getY() - e1.getY();
+        // 起点在左边缘(屏幕宽 25% 内)、明显向右(dx>90)、水平为主、速度向右
+        float edge = ctx.getResources().getDisplayMetrics().widthPixels * 0.25f;
+        if (e1.getX() <= edge && dx > 90 && Math.abs(dx) > Math.abs(dy) * 1.5f && velocityX > 200) {
+          android.app.Activity a = getActivity();
+          if (a instanceof MainActivity) {
+            ((MainActivity) a).onChildPageSwipeBack();
+            return true;
+          }
+        }
+        return false;
+      }
+    });
     recyclerView = (RecyclerView) view.findViewById(R.id.recyclerview_mail_contents);
+
+    // 用 OnItemTouchListener 把事件喂给手势识别器，但不消费：
+    // RecyclerView 仍可正常处理点击/上下滚动/左滑删除，右滑返回由 onFling 触发。
+    recyclerView.addOnItemTouchListener(new RecyclerView.OnItemTouchListener() {
+      @Override public boolean onInterceptTouchEvent(RecyclerView rv, MotionEvent e) {
+        if (mSwipeBackDetector != null) {
+          mSwipeBackDetector.onTouchEvent(e);
+        }
+        return false;
+      }
+
+      @Override public void onTouchEvent(RecyclerView rv, MotionEvent e) {
+      }
+
+      @Override public void onRequestDisallowInterceptTouchEvent(boolean disallow) {
+      }
+    });
     Context context = view.getContext();
     LinearLayoutManager linearLayoutManager = new WrapContentLinearLayoutManager(context);
     recyclerView.setLayoutManager(linearLayoutManager);
@@ -446,6 +492,21 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
       mListener = (OnMailInteractionListener) context;
     } else {
       throw new RuntimeException(context.toString() + " must implement OnMailInteractionListener");
+    }
+  }
+
+  @Override public void onResume() {
+    super.onResume();
+    // 邮件列表显示期间禁用抽屉边缘手势，避免左边缘右滑被 DrawerLayout 抢去开抽屉
+    if (getActivity() instanceof MainActivity) {
+      ((MainActivity) getActivity()).setDrawerEdgeEnabledForChild(false);
+    }
+  }
+
+  @Override public void onPause() {
+    super.onPause();
+    if (getActivity() instanceof MainActivity) {
+      ((MainActivity) getActivity()).setDrawerEdgeEnabledForChild(true);
     }
   }
 

@@ -647,6 +647,22 @@ public class MainActivity extends SMTHBaseActivity
     updateReplyBadge();
   }
 
+  /** 子页面(邮件列表等)右滑返回时调用：回到当前 tab 根页面 */
+  public void onChildPageSwipeBack() {
+    handleBackAction();
+  }
+
+  /**
+   * 子页面显示期间禁用抽屉边缘手势：避免"从左边右滑返回"被 DrawerLayout 拦截成打开抽屉。
+   * 子页面有自己的底部导航，禁用抽屉边缘不影响切换。
+   */
+  public void setDrawerEdgeEnabledForChild(boolean enabled) {
+    if (mDrawer == null) return;
+    mDrawer.setDrawerLockMode(enabled
+        ? androidx.drawerlayout.widget.DrawerLayout.LOCK_MODE_UNLOCKED
+        : androidx.drawerlayout.widget.DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+  }
+
   private void handleBackAction() {
     if (mDrawer.isDrawerOpen(GravityCompat.START)) {
       mDrawer.closeDrawer(GravityCompat.START);
