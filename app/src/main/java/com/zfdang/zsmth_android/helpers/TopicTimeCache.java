@@ -276,6 +276,27 @@ public final class TopicTimeCache {
   }
 
   /**
+   * 清理"无用"的时间缓存：最后回复早于 cutoffDate(yyyy-MM-dd) 的记录，
+   * 或缺少发帖时刻/回复时刻的记录（只有日期没有精确时刻，排序时帮不上忙）。
+   * 保留 = 7 天内有回复 且 发帖时刻+回复时刻都齐全。
+   * 返回删除条数。
+   */
+  public synchronized int cleanObsolete(String cutoffDate) {
+    if (cutoffDate == null || cutoffDate.isEmpty()) return 0;
+    try {
+      SQLiteDatabase db = dbHelper.getWritableDatabase();
+      String where = "(" + COL_REPLY_DATE + " < ? OR " + COL_REPLY_DATE + " = '')"
+          + " OR " + COL_PUB_TIME + " = '' OR " + COL_REPLY_TIME + " = ''";
+      int deleted = db.delete(TABLE, where, new String[] { cutoffDate });
+      Log.i(TAG, "cleanObsolete before " + cutoffDate + ": deleted " + deleted);
+      return deleted;
+    } catch (Throwable t) {
+      Log.w(TAG, "cleanObsolete failed: " + t.getMessage());
+      return 0;
+    }
+  }
+
+  /**
    * 清理 publish_date 早于 cutoffDate(yyyy-MM-dd) 的记录。
    * 返回删除条数。
    */

@@ -62,7 +62,7 @@
                 android:id="@+id/btn_clean"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="清除1个月前的时间缓存"
+                android:text="清除缓存"
                 android:layout_marginTop="8dp" />
 
             <TextView
