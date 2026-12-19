@@ -64,19 +64,19 @@
         />
 
 
-    <TextView
-        android:id="@+id/mail_item_date"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="end"
-        android:layout_weight="1"
-        android:paddingRight="8dp"
-        android:text="2016-03-24"
-        android:gravity="right"
-        android:textColor="@color/colorSecondaryText"
-        />
-
   </LinearLayout>
 
+  <!-- 日期另起一行，避免与作者挤在同一行右侧 -->
+  <TextView
+      android:id="@+id/mail_item_date"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_below="@+id/author_row"
+      android:paddingLeft="2dp"
+      android:paddingRight="8dp"
+      android:text="2016-03-24"
+      android:gravity="left"
+      android:textColor="@color/colorSecondaryText"
+      />
 
 </RelativeLayout>
