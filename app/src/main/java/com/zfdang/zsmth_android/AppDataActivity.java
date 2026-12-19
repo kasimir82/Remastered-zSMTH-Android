@@ -226,15 +226,15 @@ public class AppDataActivity extends SMTHBaseActivity {
   }
 
   private void cleanOld() {
-    // 计算1个月前(30天)的日期作为分界线
+    // 计算7天前的日期作为分界线
     java.util.Calendar cal = java.util.Calendar.getInstance();
-    cal.add(java.util.Calendar.DAY_OF_MONTH, -30);
+    cal.add(java.util.Calendar.DAY_OF_MONTH, -7);
     String cutoff = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.getTime());
     final String finalCutoff = cutoff;
     new Thread(() -> {
-      int deleted = TopicTimeCache.getInstance().cleanBefore(finalCutoff);
+      int deleted = TopicTimeCache.getInstance().cleanObsolete(finalCutoff);
       mainHandler.post(() -> {
-        Toast.makeText(this, "已清除 " + deleted + " 条早于 " + finalCutoff + " 的缓存",
+        Toast.makeText(this, "已清除 " + deleted + " 条缓存（7天前无回复或时刻不全）",
             Toast.LENGTH_LONG).show();
         refreshStats();
       });
