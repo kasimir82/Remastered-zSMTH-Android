@@ -3,6 +3,7 @@ package com.zfdang.zsmth_android.newsmth;
 import android.os.Parcel;
 import android.os.Parcelable;
 import android.text.Html;
+import android.text.TextUtils;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 
@@ -268,6 +269,9 @@ public class UserInfo implements Parcelable {
 
   public String getStatus() {
     // status : "目前在站上，状态如下：↵<span class='blue'>Web浏览</span> "
+    // 新版 /nForum/user/query/{id}.json 对多数用户不再返回 status（字段为 null），
+    // Html.fromHtml(null) 会在主线程抛 NPE，导致「查询作者信息」直接崩溃。
+    if (TextUtils.isEmpty(status)) return "";
     return Html.fromHtml(status).toString();
   }
 

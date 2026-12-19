@@ -257,7 +257,15 @@ public class Post {
             downloadFiles.add(attach);
             a.html(DOWNLOAD_MARK + " ");
           } else {
-            a.append("<br>" + downloadURL);
+            // 普通外链：链接文本本身通常就是完整 URL（如 https://...），
+            // 再 append 一遍 URL 会在详情里显示成两遍。仅当链接文本不是 URL 时
+            // 才补 URL（保留站内附件"文件名 + 地址"的旧行为）。
+            String linkText = a.text();
+            String trimmed = linkText == null ? "" : linkText.trim();
+            boolean textIsUrl = trimmed.contains("://") || trimmed.startsWith("www.") || trimmed.startsWith("//");
+            if (!textIsUrl) {
+              a.append("<br>" + downloadURL);
+            }
           }
         }
       }

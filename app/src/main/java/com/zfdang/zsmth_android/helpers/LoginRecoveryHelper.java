@@ -2,17 +2,24 @@ package com.zfdang.zsmth_android.helpers;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.text.TextUtils;
 import android.widget.Toast;
 
+import com.zfdang.zsmth_android.LoginActivity;
 import com.zfdang.zsmth_android.Settings;
 import com.zfdang.zsmth_android.WebviewLoginActivity;
+import com.zfdang.zsmth_android.newsmth.AjaxResponse;
+import com.zfdang.zsmth_android.newsmth.GuestReadVerificationException;
 
 /**
  * 「服务端返回未登录/需阅读验证」的统一恢复入口。
- * 点帖子(PostListActivity)与点版面(BoardTopicActivity)都走这里，避免两条路径行为不一致。
+ * 帖子、版面、信息流、收藏夹等所有需要登录的场景都走这里。
  *
- * 2026-12-18 改版: 水木登录加了极验 GeeTest v4(必须真人点), 静默登录注定超时失败。
- * 因此三件套失效时一律直接弹手动登录框, 不再走静默登录空转。
+ * 2026-12-19 改版：
+ * - 自动登录场景（SESSION_LOST，用户没点过注销）：直接打开 WebviewLoginActivity，
+ *   带已保存账号密码 + force_login，自动填表并点登录，用户只需在底部极验窗口点一下验证。
+ *   不再弹「需要登录 / 去登录」对话框，避免用户多点一次。
+ * - 只有用户主动注销（USER_LOGGED_OUT）才停在用户名密码输入页，让用户手动登录。
  */
 public final class LoginRecoveryHelper {
   private LoginRecoveryHelper() {}
@@ -21,15 +28,29 @@ public final class LoginRecoveryHelper {
   private static final long DEBOUNCE_MS = 30 * 1000;
   public static final int LOGIN_REQUEST_CODE = 9101;
 
-  /** 登录成功后由各 Activity 的 onActivityResult 调用，转发到这里统一刷新由调用方自行处理 */
+  /** 登录成功后由各 Activity 的 onActivityResult 调用 */
   public static boolean isLoginResult(int requestCode) {
     return requestCode == LOGIN_REQUEST_CODE;
   }
 
+  /** 统一判断「未登录/需验证」类错误，供各页面错误回调复用。 */
+  public static boolean isGuestError(Throwable e) {
+    if (e == null) return false;
+    if (e instanceof GuestReadVerificationException) return true;
+    AjaxResponse ajax = AjaxErrorHelper.parse(e);
+    if (ajax != null) {
+      if ("0002".equals(ajax.getAjax_code())) return true;
+      String msg = ajax.getAjax_msg();
+      if (msg != null && (msg.contains("未登录") || msg.contains("登录后继续"))) return true;
+    }
+    String msg = e.getMessage();
+    return msg != null && (msg.contains("您未登录") || msg.contains("请登录后继续操作"));
+  }
+
   /**
-   * @param activity   触发的 Activity（用于弹框/跳转/生命周期判断）
-   * @param where      日志标签，区分来源(post/board)
-   * @param onReload   静默登录成功后刷新页面的回调（会在 UI 线程执行）
+   * @param activity   触发的 Activity（用于跳转/生命周期判断）
+   * @param where      日志标签，区分来源(post/board/feed/favorite)
+   * @param onReload   预留：登录成功后由各 Activity 自己刷新，这里不直接使用
    */
   public static void handleGuestError(final Activity activity, final String where, final Runnable onReload) {
     LoginThrottle.dumpState("LoginRecovery[" + where + "]-enter");
@@ -39,7 +60,6 @@ public final class LoginRecoveryHelper {
     }
     LoginThrottle.onCookieLost(); // cookie失效：清静默成功锁
 
-    // 防抖：多个请求同时失败时 30 秒内只走一次
     long now = System.currentTimeMillis();
     if (now - sLastAttempt < DEBOUNCE_MS) {
       android.util.Log.d(LoginThrottle.TAG_DBG, "LoginRecovery[" + where + "] SKIP debounce " + (now - sLastAttempt) + "ms");
@@ -47,36 +67,40 @@ public final class LoginRecoveryHelper {
     }
     sLastAttempt = now;
 
-    // 极验时代: 静默登录过不了极验, 一律直接弹手动登录框, 让用户真人点极验。
-    android.util.Log.d(LoginThrottle.TAG_DBG, "LoginRecovery[" + where + "] -> direct manual login (geetest era)");
-    showLoginDialog(activity, "登录已过期，请重新登录");
-  }
-
-  private static void showLoginDialog(Activity activity, String message) {
-    if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-    try {
-      new androidx.appcompat.app.AlertDialog.Builder(activity)
-          .setTitle("需要登录")
-          .setMessage(message)
-          .setPositiveButton("去登录", (dialog, which) -> launchLoginPage(activity))
-          .setNegativeButton("取消", null)
-          .show();
-    } catch (android.view.WindowManager.BadTokenException e) {
-      android.util.Log.w(LoginThrottle.TAG_DBG, "showLoginDialog BadToken ignored", e);
+    boolean manualOnly = LoginStateManager.isUserLoggedOut();
+    if (manualOnly) {
+      // 用户主动注销：停在用户名密码输入页，由用户自己登录
+      android.util.Log.d(LoginThrottle.TAG_DBG, "LoginRecovery[" + where + "] -> manual login (user logged out)");
+      launchLoginPage(activity, false);
+    } else {
+      // 自动恢复：带账号密码+force_login，网页自动填表点登录，用户只需点极验
+      android.util.Log.d(LoginThrottle.TAG_DBG, "LoginRecovery[" + where + "] -> auto login (saved credentials, wait GeeTest)");
+      Toast.makeText(activity.getApplicationContext(), "正在恢复登录，请完成验证", Toast.LENGTH_SHORT).show();
+      launchLoginPage(activity, true);
     }
   }
 
-  private static void launchLoginPage(Activity activity) {
+  /**
+   * auto=true：自动登录，带已存账号密码拉起 WebviewLoginActivity，自动填表并点登录，
+   *            用户只需在底部极验点一下；
+   * auto=false：手动登录，停在 app 原生的 LoginActivity 输入用户名密码
+   *            （点登录后再由 LoginActivity 拉起 WebviewLoginActivity 过极验）。
+   */
+  private static void launchLoginPage(Activity activity, boolean auto) {
     if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-    String username = Settings.getInstance().getUsername();
-    String password = Settings.getInstance().getPassword();
-    Intent intent = new Intent(activity, WebviewLoginActivity.class);
-    // LoginActivity.USERNAME/PASSWORD 是包级私有(helpers子包访问不到)，用相同字面量
-    intent.putExtra("USERNAME", username);
-    intent.putExtra("PASSWORD", password);
-    // 用户主动点"去登录"→强制真登录，绕过WebviewLoginActivity的"cookie有用户名就短路"检查
-    // (cookie被"拦guest"策略锁死时，不强制就会被短路成假成功，版面还是打不开)
-    intent.putExtra("force_login", true);
+    Intent intent;
+    if (auto) {
+      intent = new Intent(activity, WebviewLoginActivity.class);
+      String username = Settings.getInstance().getUsername();
+      String password = Settings.getInstance().getPassword();
+      if (!TextUtils.isEmpty(username) && !TextUtils.isEmpty(password)) {
+        intent.putExtra("USERNAME", username);
+        intent.putExtra("PASSWORD", password);
+      }
+      intent.putExtra("force_login", true);
+    } else {
+      intent = new Intent(activity, LoginActivity.class);
+    }
     try {
       activity.startActivityForResult(intent, LOGIN_REQUEST_CODE);
     } catch (Throwable t) {

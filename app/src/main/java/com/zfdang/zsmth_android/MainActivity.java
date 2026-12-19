@@ -311,24 +311,15 @@ public class MainActivity extends SMTHBaseActivity
     KeepAliveService.start(this);
   }
 
-  /** 后台重登失败且app在前台时，直接弹对话框引导手动登录（不依赖通知栏权限） */
+  /** 后台重登失败且app在前台时，走统一恢复：自动填表并停在极验处（注销态才手动填） */
   private static long sLastLoginLostDialog = 0;
   private void showLoginLostDialog() {
-    // 30秒内不重复弹：后台检查周期短，避免连续弹窗骚扰
+    // 30秒内不重复：后台检查周期短，避免连续拉起登录页
     long now = System.currentTimeMillis();
     if (now - sLastLoginLostDialog < 30_000L) return;
     sLastLoginLostDialog = now;
-    try {
-      new androidx.appcompat.app.AlertDialog.Builder(MainActivity.this)
-          .setTitle("登录已失效")
-          .setMessage("自动重新登录失败，请手动登录后再继续。")
-          .setPositiveButton("去登录", (dialog, which) -> onLogin())
-          .setNegativeButton("稍后", null)
-          .show();
-    } catch (android.view.WindowManager.BadTokenException e) {
-      android.util.Log.w("MainActivity", "showLoginLostDialog BadToken ignored", e);
-      showNotification(SMTHApplication.NOTIFICATION_LOGIN_LOST); // 兜底回通知栏
-    }
+    com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
+        MainActivity.this, "worker", null);
   }
 
   private void showNotification(String text) {
@@ -605,6 +596,13 @@ public class MainActivity extends SMTHBaseActivity
 //      Log.d(TAG, "receive login result, resultCode = " + resultCode);
       updateUserStatusNow();
     }
+    // 自动恢复登录完成：补刷信息流与收藏夹（拉取触发的页面）
+    if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isLoginResult(requestCode)
+        && resultCode == RESULT_OK) {
+      FeedFragment.invalidateCache();
+      if (feedFragment != null) feedFragment.refreshFromMenu();
+      if (favoriteBoardFragment != null) favoriteBoardFragment.RefreshFavoriteBoardsWithCache();
+    }
   }
 
   @Override public boolean onPrepareOptionsMenu(Menu menu) {
@@ -871,6 +869,8 @@ public class MainActivity extends SMTHBaseActivity
       Intent intent = new Intent(this, WebviewLoginActivity.class);
       intent.putExtra(LoginActivity.USERNAME, username);
       intent.putExtra(LoginActivity.PASSWORD, password);
+      // 自动恢复必须绕过"cookie 已有用户名就短路"，真正提交表单停到极验
+      intent.putExtra(LoginActivity.FORCE_LOGIN, true);
       startActivityForResult(intent, LOGIN_ACTIVITY_REQUEST_CODE);
     } catch (Throwable t) {
       android.util.Log.e(TAG, "launch captcha login page failed", t);

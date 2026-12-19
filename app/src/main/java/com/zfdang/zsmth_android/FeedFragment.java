@@ -365,6 +365,13 @@ public class FeedFragment extends Fragment {
           @Override public void accept(Throwable throwable) {
             mLoading = false;
             com.zfdang.zsmth_android.WebviewCookieHandler.setBlockGuestDuringFeed(false);
+            // 未登录/需验证：统一自动恢复登录（自动填表+停在极验处）
+            if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isGuestError(throwable)) {
+              com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
+                  getActivity(), "feed", () -> loadFeed(true));
+              finishRefresh();
+              return;
+            }
             if (showProgress && mProgressToast != null && getActivity() != null) {
               mProgressToast.setText("刷新失败，下拉可重试");
               mProgressToast.show();

@@ -1,18 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.recyclerview.widget.RecyclerView
-    android:id="@+id/list"
-    android:name="com.zfdang.zsmth_android.FavoriteFragment"
+<androidx.swiperefreshlayout.widget.SwipeRefreshLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/favorite_swipe_refresh"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:layout_marginLeft="0dp"
-    android:layout_marginRight="0dp"
-    android:clipToPadding="false"
-    android:paddingBottom="@dimen/bottom_nav_height"
-    android:scrollbars="vertical"
-    app:layoutManager="LinearLayoutManager"
-    tools:context=".FavoriteBoardFragment"
-    tools:listitem="@layout/board_item"
-    />
+    tools:context=".FavoriteBoardFragment">
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/list"
+        android:name="com.zfdang.zsmth_android.FavoriteFragment"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginLeft="0dp"
+        android:layout_marginRight="0dp"
+        android:clipToPadding="false"
+        android:paddingBottom="@dimen/bottom_nav_height"
+        android:scrollbars="vertical"
+        app:layoutManager="LinearLayoutManager"
+        tools:listitem="@layout/board_item" />
+
+</androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
