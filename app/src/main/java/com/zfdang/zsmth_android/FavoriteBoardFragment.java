@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Bundle;
 import androidx.fragment.app.Fragment;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -43,6 +44,8 @@ public class FavoriteBoardFragment extends Fragment {
   private OnBoardFragmentInteractionListener mListener;
 
   private RecyclerView mRecyclerView = null;
+  private SwipeRefreshLayout mSwipeRefreshLayout = null;
+  private boolean mRefreshListCleared = false;
   private String mDefaultTitle = "收藏夹";
 
   // list of favorite paths
@@ -102,7 +105,16 @@ public class FavoriteBoardFragment extends Fragment {
   }
 
   @Override public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-    mRecyclerView = (RecyclerView) inflater.inflate(R.layout.fragment_favorite_board, container, false);
+    View root = inflater.inflate(R.layout.fragment_favorite_board, container, false);
+    mSwipeRefreshLayout = (SwipeRefreshLayout) root.findViewById(R.id.favorite_swipe_refresh);
+    mRecyclerView = (RecyclerView) root.findViewById(R.id.list);
+
+    // 下拉刷新：清缓存后重新从服务端拉取（不清缓存会被 first() 直接命中缓存）
+    mSwipeRefreshLayout.setOnRefreshListener(new SwipeRefreshLayout.OnRefreshListener() {
+      @Override public void onRefresh() {
+        RefreshFavoriteBoardsWithCache(false);
+      }
+    });
 
     // Set the adapter
     if (mRecyclerView != null) {
@@ -131,7 +143,7 @@ public class FavoriteBoardFragment extends Fragment {
       RefreshFavoriteBoards();
     }
 
-    return mRecyclerView;
+    return root;
   }
 
   public void showLoadingHints() {
@@ -145,15 +157,30 @@ public class FavoriteBoardFragment extends Fragment {
     if (activity != null) {
       activity.dismissProgress();
     }
+    // 下拉刷新用原生进度条，不再弹 dialog；结束时必须收起
+    if (mSwipeRefreshLayout != null && mSwipeRefreshLayout.isRefreshing()) {
+      mSwipeRefreshLayout.setRefreshing(false);
+    }
   }
 
   public void RefreshFavoriteBoardsWithCache() {
+    RefreshFavoriteBoardsWithCache(true);
+  }
+
+  /** showDialog=false 用于下拉刷新：只显示 SwipeRefreshLayout 的原生进度条 */
+  private void RefreshFavoriteBoardsWithCache(boolean showDialog) {
     SMTHHelper.ClearBoardListCache(SMTHHelper.BOARD_TYPE_FAVORITE, getCurrentPathInString());
-    RefreshFavoriteBoards();
+    RefreshFavoriteBoards(showDialog);
   }
 
   public void RefreshFavoriteBoards() {
-    showLoadingHints();
+    RefreshFavoriteBoards(true);
+  }
+
+  private void RefreshFavoriteBoards(boolean showDialog) {
+    if (showDialog) {
+      showLoadingHints();
+    }
     LoadFavoriteBoardsByPath();
   }
 
@@ -216,17 +243,23 @@ public class FavoriteBoardFragment extends Fragment {
     }
 
     List<Board> boards = new ArrayList<>();
+    // 下拉刷新失败/服务端返回空时保留旧列表，不清空成白屏
+    mRefreshListCleared = false;
     Observable.concat(cache, network).first(boards).toObservable().flatMap(new Function<List<Board>, ObservableSource<Board>>() {
       @Override public ObservableSource<Board> apply(@NonNull List<Board> boards) throws Exception {
         return Observable.fromIterable(boards);
       }
     }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread()).subscribe(new Observer<Board>() {
       @Override public void onSubscribe(@NonNull Disposable disposable) {
-        BoardListContent.clearFavorites();
-        mRecyclerView.getAdapter().notifyDataSetChanged();
+        // 不在这里清空：若刷新失败或无数据，保留旧列表
       }
 
       @Override public void onNext(@NonNull Board board) {
+        if (!mRefreshListCleared) {
+          BoardListContent.clearFavorites();
+          mRecyclerView.getAdapter().notifyDataSetChanged();
+          mRefreshListCleared = true;
+        }
         BoardListContent.addFavoriteItem(board);
         mRecyclerView.getAdapter().notifyItemInserted(BoardListContent.FAVORITE_BOARDS.size());
         // Log.d(TAG, board.toString());
@@ -234,15 +267,23 @@ public class FavoriteBoardFragment extends Fragment {
 
       @Override public void onError(@NonNull Throwable e) {
         clearLoadingHints();
+        // 未登录/需验证：自动恢复登录（自动填表+停在极验处），登录后由 MainActivity 补刷
+        if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isGuestError(e)) {
+          com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
+              getActivity(), "favorite", () -> RefreshFavoriteBoardsWithCache());
+          return;
+        }
         Toast.makeText(SMTHApplication.getAppContext(), "加载收藏夹失败!\n" + e.toString(), Toast.LENGTH_LONG).show();
       }
 
       @Override public void onComplete() {
         clearLoadingHints();
         // 按本地保存的顺序重排收藏夹栏（拖拽排序的结果）
-        com.zfdang.zsmth_android.helpers.FavoriteBoardOrder.applyOrder(
-            finalCurrentPath, BoardListContent.FAVORITE_BOARDS);
-        mRecyclerView.getAdapter().notifyDataSetChanged();
+        if (mRefreshListCleared) {
+          com.zfdang.zsmth_android.helpers.FavoriteBoardOrder.applyOrder(
+              finalCurrentPath, BoardListContent.FAVORITE_BOARDS);
+          mRecyclerView.getAdapter().notifyDataSetChanged();
+        }
         updateFavoriteTitle();
       }
     });

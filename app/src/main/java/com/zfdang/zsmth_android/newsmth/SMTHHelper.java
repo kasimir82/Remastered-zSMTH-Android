@@ -1450,9 +1450,29 @@ public class SMTHHelper {
       SaveBoardListToCache(results, BOARD_TYPE_FAVORITE, "");
       Log.d(TAG, "LoadFavoriteBoardsNew: " + results.size() + " boards");
     } catch (Exception e) {
+      // 游客访问 /nForum/fav/0.json 返回 403 + ajax_code 0002；
+      // 必须抛给调用方走统一登录恢复，不能被当成"空收藏夹"吞掉。
+      if (isGuestLoadError(e)) {
+        throw new GuestReadVerificationException();
+      }
       Log.e(TAG, "LoadFavoriteBoardsNew failed: " + e);
     }
     return results;
+  }
+
+  private static boolean isGuestLoadError(Exception e) {
+    if (e instanceof GuestReadVerificationException) return true;
+    if (e instanceof retrofit2.HttpException) {
+      retrofit2.HttpException he = (retrofit2.HttpException) e;
+      if (he.code() == 403 && he.response() != null && he.response().errorBody() != null) {
+        try {
+          String body = he.response().errorBody().string();
+          if (body.contains("0002") || body.contains("未登录")) return true;
+        } catch (Exception ignored) {}
+      }
+    }
+    String msg = e.getMessage();
+    return msg != null && (msg.contains("未登录") || msg.contains("登录后继续"));
   }
 
   public static List<Board> LoadFavoriteBoardsInFolder(final String path) {
