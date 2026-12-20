@@ -256,6 +256,7 @@ public class FeedFragment extends Fragment {
     }
 
     mLoading = true;
+    mGuestErrorInBoard = false; // 每次刷新重置"某版面未登录"标记
     if (mEmptyHint != null) {
       mEmptyHint.setVisibility(View.GONE);
     }
@@ -350,6 +351,13 @@ public class FeedFragment extends Fragment {
               hideEmpty();
             }
             finishRefresh();
+            // 某版面(如 NewExpress)403 未登录但其它版面成功：也触发自动登录
+            if (mGuestErrorInBoard) {
+              mGuestErrorInBoard = false;
+              com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
+                  getActivity(), "feed-board", () -> loadFeed(true));
+              return;
+            }
             // 排序切换等主动刷新曾被挡住：当前加载已完成，补做一次强制刷新
             if (mPendingForceRefresh) {
               mPendingForceRefresh = false;
@@ -402,6 +410,9 @@ public class FeedFragment extends Fragment {
     return n;
   }
 
+  /** 本次刷新期间是否有版面因"未登录/需验证"失败（如 NewExpress 403） */
+  private volatile boolean mGuestErrorInBoard = false;
+
   /** 单个版面：按智能预读策略串行加载多页（含当天就继续，到上限或无当天就停） */
   private Observable<List<Topic>> fetchBoardTopics(final Board board) {
     final boolean byReply = Settings.getInstance().getFeedSortMode() == Settings.SORT_BY_LAST_REPLY;
@@ -412,6 +423,11 @@ public class FeedFragment extends Fragment {
         .onErrorReturn(new Function<Throwable, List<Topic>>() {
           @Override public List<Topic> apply(Throwable throwable) {
             Log.e(TAG, "fetch " + board.getBoardEngName() + ": " + throwable.getMessage());
+            // 某版面(如 NewExpress)返回 403 未登录：即使其它版面成功，也要触发自动登录
+            if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isGuestError(throwable)) {
+              Log.w(TAG, "fetch " + board.getBoardEngName() + ": guest error -> need auto login");
+              mGuestErrorInBoard = true;
+            }
             return new ArrayList<>();
           }
         });
