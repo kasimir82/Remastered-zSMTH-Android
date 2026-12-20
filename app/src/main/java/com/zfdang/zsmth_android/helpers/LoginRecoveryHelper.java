@@ -37,12 +37,33 @@ public final class LoginRecoveryHelper {
   public static boolean isGuestError(Throwable e) {
     if (e == null) return false;
     if (e instanceof GuestReadVerificationException) return true;
-    AjaxResponse ajax = AjaxErrorHelper.parse(e);
-    if (ajax != null) {
-      if ("0002".equals(ajax.getAjax_code())) return true;
-      String msg = ajax.getAjax_msg();
-      if (msg != null && (msg.contains("未登录") || msg.contains("登录后继续"))) return true;
+
+    // errorBody().string() 只能读一次：先读一次到字符串，再统一判断 JSON 或 HTML 错误页
+    String body = null;
+    int httpCode = 0;
+    if (e instanceof retrofit2.HttpException) {
+      retrofit2.HttpException he = (retrofit2.HttpException) e;
+      httpCode = he.code();
+      if (he.response() != null && he.response().errorBody() != null) {
+        try {
+          body = he.response().errorBody().string();
+        } catch (Exception ignored) {}
+      }
     }
+    if (body != null && !body.isEmpty()) {
+      // JSON 型：{"ajax_st":0,"ajax_code":"0002","ajax_msg":"您未登录..."}
+      if (body.contains("0002") || body.contains("未登录") || body.contains("请登录")
+          || body.contains("登录后继续")) {
+        return true;
+      }
+      try {
+        AjaxResponse ajax = new com.google.gson.Gson().fromJson(body, AjaxResponse.class);
+        if (ajax != null && "0002".equals(ajax.getAjax_code())) return true;
+      } catch (Exception ignored) {}
+    }
+    // 403 且 body 为空时也要认（部分接口只给状态码）
+    if (httpCode == 403) return true;
+
     String msg = e.getMessage();
     return msg != null && (msg.contains("您未登录") || msg.contains("请登录后继续操作"));
   }
