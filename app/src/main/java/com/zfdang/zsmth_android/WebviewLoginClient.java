@@ -30,7 +30,7 @@ import org.json.JSONObject;
 public class WebviewLoginClient extends WebViewClient {
 
     private static final String TAG = "WebviewLoginClient";
-    private static final String COOKIE_URL = "https://www2.newsmth.net/";
+    private static final String COOKIE_URL = "https://www.newsmth.net/";
     private static final int POLL_INTERVAL_MS = 1000;
     // 极验 v4 首次加载 CDN + 真人点选常超 25s, 放宽到 120s, 避免没点完就弹失败框
     private static final int MAX_POLL = 120;
@@ -72,7 +72,7 @@ public class WebviewLoginClient extends WebViewClient {
 
     /** 脱敏列出三个候选域下的 cookie 名(不记 value), 定位新会话 cookie 名与域 */
     private static void dumpCookieNames() {
-        String[] urls = {"https://www2.newsmth.net/", "https://www.newsmth.net/",
+        String[] urls = {"https://www.newsmth.net/",
             "https://.newsmth.net/", "https://newsmth.net/"};
         for (String u : urls) {
             try {

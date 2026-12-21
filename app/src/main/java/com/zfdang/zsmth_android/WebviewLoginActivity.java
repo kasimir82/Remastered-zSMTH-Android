@@ -19,7 +19,7 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
     // 表单 #f_login(#id/#pwd), 需真人点 GeeTest v4 极验浮层 #geetest_login,
     // 验证通过后由页面 JS POST /nForum/user/ajax_login.json 建会话。
     // 本窗口只负责展示页面让用户手动点极验; 账号密码可自动填入, 但不自动提交。
-    private String url = "https://www2.newsmth.net/";
+    private String url = "https://www.newsmth.net/";
 
     private String username;
     private String password;

@@ -84,11 +84,11 @@ public class SMTHHelper {
   // WWW service of SMTH, but actually most of services are actually from nForum
   // 水木 2026-12-17 改版: www.newsmth.net 的 nForum ajax 接口全部返回 502,
   // 新版后端迁到 www2.newsmth.net (直连实测 www 全 502 / www2 全 200)。
-  static private final String SMTH_WWW_URL = "https://www2.newsmth.net/";
+  static private final String SMTH_WWW_URL = "https://www.newsmth.net/";
   static private final String SMTH_IMAGE_PREFIX_CDN = "https://static.mysmth.net";
   // 附件图片(/nForum/att/)需要带登录会话; 新版会话cookie是 www2 host-only,
   // 走 www 域读不到(USERID=null)导致404。改走 www2 才能带上新会话。
-  static private final String SMTH_IMAGE_PREFIX_DIRECT = "https://www2.newsmth.net";
+  static private final String SMTH_IMAGE_PREFIX_DIRECT = "https://www.newsmth.net";
   // Mobile service of SMTH; this is used for webchat sharing & open in browser
   static public final String SMTH_MOBILE_URL = "https://m.newsmth.net";
 
@@ -189,8 +189,8 @@ public class SMTHHelper {
         Request request = chain.request().newBuilder()
             .header("User-Agent", USER_AGENT)
             .header("X-NForum-Desktop", "85")
-            .header("Origin", "https://www2.newsmth.net")
-            .header("Referer", "https://www2.newsmth.net/nForum/")
+            .header("Origin", "https://www.newsmth.net")
+            .header("Referer", "https://www.newsmth.net/nForum/")
             .build();
         Response response = chain.proceed(request);
 

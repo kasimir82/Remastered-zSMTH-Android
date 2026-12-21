@@ -152,7 +152,7 @@ public class PostCaptchaActivity extends Activity {
             + "</head><body style='margin:0;background:#fff;'>"
             + "<div style='padding:24px;color:#666;font-size:15px;text-align:center;'>正在加载发帖验证码…</div>"
             + "</body></html>";
-        mWebView.loadDataWithBaseURL("https://www2.newsmth.net/", html, "text/html", "UTF-8", null);
+        mWebView.loadDataWithBaseURL("https://www.newsmth.net/", html, "text/html", "UTF-8", null);
     }
 
     /**
