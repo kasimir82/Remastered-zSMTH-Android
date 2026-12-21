@@ -47,6 +47,9 @@ public final class UpdateHelper {
         "https://gitee.com/api/v5/repos/kasimir821115/Remastered-zSMTH-Android/releases/latest";
     private static final OkHttpClient CLIENT = new OkHttpClient.Builder().build();
     private static final Gson GSON = new Gson();
+    /** Gitee releases/download 走 CDN，模拟 Chrome UA 更保险（实测 okhttp UA 也能下，但 CDN 策略可能变） */
+    private static final String CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        + "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
     private UpdateHelper() {}
 
@@ -98,6 +101,7 @@ public final class UpdateHelper {
         Observable.create((ObservableOnSubscribe<Release>) emitter -> {
             try {
                 Request req = new Request.Builder().url(LATEST_URL)
+                    .header("User-Agent", CHROME_UA)
                     .header("Accept", "application/json").build();
                 try (Response resp = CLIENT.newCall(req).execute()) {
                     if (!resp.isSuccessful() || resp.body() == null) {
@@ -174,37 +178,64 @@ public final class UpdateHelper {
         ProgressDialog progress = new ProgressDialog(activity);
         progress.setTitle("下载更新 " + version);
         progress.setMessage("正在下载 APK…");
+        progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        progress.setMax(100);
+        progress.setProgress(0);
         progress.setCancelable(false);
         progress.show();
 
-        Observable.create((ObservableOnSubscribe<File>) emitter -> {
+        // 下载结果：progress 为 -1 表示失败，0~100 为进度，100 且 apk != null 表示完成
+        class DownloadResult {
+            int progress;
+            File apk;
+            DownloadResult(int p, File f) { progress = p; apk = f; }
+        }
+
+        Observable.create((ObservableOnSubscribe<DownloadResult>) emitter -> {
             File dir = new File(activity.getCacheDir(), "attachments");
             if (!dir.exists()) dir.mkdirs();
             File apk = new File(dir, "update-" + version + ".apk");
             try {
-                Request req = new Request.Builder().url(url).build();
+                Request req = new Request.Builder().url(url)
+                    .header("User-Agent", CHROME_UA).build();
                 try (Response resp = CLIENT.newCall(req).execute()) {
                     if (!resp.isSuccessful()) throw new IllegalStateException("HTTP " + resp.code());
                     ResponseBody body = resp.body();
                     if (body == null) throw new IllegalStateException("空响应体");
+                    long total = body.contentLength(); // CDN 通常带 Content-Length；-1 表示未知
+                    long downloaded = 0;
+                    int lastPercent = -1;
                     try (InputStream is = body.byteStream(); FileOutputStream fos = new FileOutputStream(apk)) {
                         byte[] buf = new byte[8192];
                         int n;
                         while ((n = is.read(buf)) != -1) {
                             fos.write(buf, 0, n);
+                            downloaded += n;
+                            if (total > 0) {
+                                int percent = (int) (downloaded * 100 / total);
+                                if (percent != lastPercent) {
+                                    lastPercent = percent;
+                                    emitter.onNext(new DownloadResult(percent, null));
+                                }
+                            }
                         }
                         fos.flush();
                     }
                 }
-                emitter.onNext(apk);
+                emitter.onNext(new DownloadResult(100, apk));
                 emitter.onComplete();
             } catch (Exception e) {
                 emitter.onError(e);
             }
         }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread()).subscribe(
-            file -> {
-                progress.dismiss();
-                install(activity, file);
+            r -> {
+                if (r.apk != null) {
+                    progress.dismiss();
+                    install(activity, r.apk);
+                } else {
+                    progress.setProgress(r.progress);
+                    progress.setMessage("正在下载 " + r.progress + "%");
+                }
             },
             e -> {
                 progress.dismiss();
