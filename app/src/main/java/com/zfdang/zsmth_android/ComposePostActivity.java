@@ -36,7 +36,6 @@ import android.widget.Toast;
 import com.zfdang.SMTHApplication;
 import com.zfdang.zsmth_android.helpers.KeyboardLess;
 import com.zfdang.zsmth_android.helpers.LoginFailureLogger;
-import com.zfdang.zsmth_android.helpers.PublishMethodHelper;
 import com.zfdang.zsmth_android.helpers.StringUtils;
 import com.zfdang.zsmth_android.models.ComposePostContext;
 import com.zfdang.zsmth_android.newsmth.AjaxResponse;
@@ -445,14 +444,11 @@ public class ComposePostActivity extends SMTHBaseActivity {
   }
 
   public void publishPost() {
-    // 回帖场景：点发送先弹方式选择窗(正常/图片/竖排)，用户自己决定，无需长按菜单。
-    // 已选过图片/竖排并完成转换的(isRetriedPublish=true)，再次点发送直接真发，避免重复弹窗。
+    // 回帖场景：点发送先弹确认窗(正常发送/取消)，10 秒无操作自动正常发送。
     if (!isRetriedPublish && mPostContext != null
         && mPostContext.getComposingMode() == ComposePostContext.MODE_REPLY_POST) {
       String content = mContent.getText().toString();
-      com.zfdang.zsmth_android.helpers.PublishMethodHelper.SplitResult split =
-          com.zfdang.zsmth_android.helpers.PublishMethodHelper.split(content);
-      if (split.userText.trim().isEmpty()) {
+      if (content.trim().isEmpty()) {
         Toast.makeText(this, "请先输入回复内容", Toast.LENGTH_SHORT).show();
         return;
       }
@@ -500,23 +496,6 @@ public class ComposePostActivity extends SMTHBaseActivity {
       countDownTimer = null;
     }
 
-    v.findViewById(R.id.pm_btn_random_symbols).setOnClickListener(x -> {
-      flowLog("USER CHOICE = RANDOM_SYMBOL_FILL");
-      if (countDownTimer != null) countDownTimer.cancel();
-      dialog.dismiss();
-      // 用被拦截时的原文(而非编辑框可能被改动的内容)处理：
-      // 正文随机插符号，引文整段换成「（引文已经省略）」
-      String content = (blockedOriginalContent != null && !blockedOriginalContent.isEmpty())
-          ? blockedOriginalContent : mContent.getText().toString();
-      String filled = com.zfdang.zsmth_android.helpers.PublishMethodHelper
-          .randomInsertWithQuoteOmitted(content);
-      mContent.setText(filled);
-      // 照竖排/图片转换的做法：设重试标志，再次点右上角发送直接真发，不再弹方式选择窗
-      isRetriedPublish = true;
-      flowLog("===== RANDOM SYMBOL RESULT =====");
-      flowLog(filled);
-      Toast.makeText(this, "已随机插入符号，请检查后点发送", Toast.LENGTH_LONG).show();
-    });
     v.findViewById(R.id.pm_btn_normal).setOnClickListener(x -> {
       flowLog("USER CHOICE = NORMAL");
       if (countDownTimer != null) countDownTimer.cancel();
@@ -524,18 +503,6 @@ public class ComposePostActivity extends SMTHBaseActivity {
       blockedOriginalContent = null; // 正常发送用编辑框当前内容
       isRetriedPublish = false;
       doPublishPost();
-    });
-    v.findViewById(R.id.pm_btn_jpg).setOnClickListener(x -> {
-      flowLog("USER CHOICE = CAPTCHA IMAGE");
-      if (countDownTimer != null) countDownTimer.cancel();
-      dialog.dismiss();
-      publishAsJpg();
-    });
-    v.findViewById(R.id.pm_btn_vertical).setOnClickListener(x -> {
-      flowLog("USER CHOICE = VERTICAL");
-      if (countDownTimer != null) countDownTimer.cancel();
-      dialog.dismiss();
-      publishAsVertical();
     });
     v.findViewById(R.id.pm_btn_cancel).setOnClickListener(x -> {
       flowLog("USER CHOICE = CANCEL");
@@ -558,80 +525,6 @@ public class ComposePostActivity extends SMTHBaseActivity {
     if (countDownTimer != null) {
       countDownTimer.start(); // 立刻回调一次 onTick，按钮初始即为「正常发送 10s」
     }
-  }
-
-  /** 方式①：用户输入转 captcha 风格图片，作为附件；正文只保留引用块(+简短说明) */
-  private void publishAsJpg() {
-    // 敏感词拦截后用保存的原文转换，避免依赖已被改动的编辑框
-    String content = (blockedOriginalContent != null && !blockedOriginalContent.isEmpty())
-        ? blockedOriginalContent : mContent.getText().toString();
-    isRetriedPublish = true;
-    PublishMethodHelper.SplitResult split = PublishMethodHelper.split(content);
-    if (split.userText.trim().isEmpty()) {
-      Toast.makeText(this, "没有可转换的正文内容", Toast.LENGTH_SHORT).show();
-      return;
-    }
-    // 文字渲染成 captcha 风格图片（每行7字、扭曲混淆、JPEG Q10）
-    PublishMethodHelper.ImageResult imgs =
-        PublishMethodHelper.textToCaptchaImages(this, split.userText);
-    if (imgs.files.isEmpty()) {
-      Toast.makeText(this, "生成图片失败", Toast.LENGTH_SHORT).show();
-      return;
-    }
-    if (mPhotos == null) mPhotos = new ArrayList<>();
-    // 先移除之前转换生成的图片(text-image-* / captcha-*)，避免重发时累积/同名冲突 1205
-    java.util.Iterator<String> it = mPhotos.iterator();
-    while (it.hasNext()) {
-      String p = it.next();
-      if (p != null) {
-        String name = new File(p).getName();
-        if (name.startsWith("text-image-") || name.startsWith("captcha-")) it.remove();
-      }
-    }
-    // 最多5个附件，留位置给新图
-    int canAdd = 5 - mPhotos.size();
-    if (canAdd <= 0) {
-      Toast.makeText(this, "附件已达上限(5个)", Toast.LENGTH_SHORT).show();
-      return;
-    }
-    int added = 0;
-    for (File f : imgs.files) {
-      if (added >= canAdd) break;
-      mPhotos.add(f.getAbsolutePath());
-      added++;
-    }
-    mAttachments.setText(String.format("共有%d个附件", mPhotos.size()));
-
-    // 正文：用户输入替换为简短说明，引用块只保留「大作中提到」行 + …
-    String newContent = "(正文见图片附件)\n" + PublishMethodHelper.abbreviateQuote(split.quotePart);
-    mContent.setText(newContent);
-    flowLog("===== CAPTCHA RESULT =====");
-    flowLog("images=" + added + " originalUserText=" + split.userText);
-    flowLog("newContent=" + newContent);
-    Toast.makeText(this, "已生成 " + added + " 张图片附件，请检查后点发送", Toast.LENGTH_LONG).show();
-    // 不自动发送：避免触发站方「两次发文间隔过密」限制，由用户确认后自己点发送
-  }
-
-  /** 方式②：用户输入转竖排诗歌风格文本，保留引用块 */
-  private void publishAsVertical() {
-    String content = (blockedOriginalContent != null && !blockedOriginalContent.isEmpty())
-        ? blockedOriginalContent : mContent.getText().toString();
-    isRetriedPublish = true;
-    PublishMethodHelper.SplitResult split = PublishMethodHelper.split(content);
-    if (split.userText.trim().isEmpty()) {
-      Toast.makeText(this, "没有可转换的正文内容", Toast.LENGTH_SHORT).show();
-      return;
-    }
-    // 转成竖排文本（已去除无用的下划线填充）
-    String vertical = PublishMethodHelper.toVerticalWithFillers(split.userText);
-    // 引用块只保留「大作中提到」行 + …，去掉可能含敏感词的引用正文
-    String quote = split.hasQuote ? "\n" + PublishMethodHelper.abbreviateQuote(split.quotePart) : "";
-    String newContent = vertical + quote;
-    mContent.setText(newContent);
-    flowLog("===== VERTICAL RESULT =====");
-    flowLog(newContent);
-    Toast.makeText(this, "已转为竖排风格，请检查后点发送", Toast.LENGTH_LONG).show();
-    // 不自动发送：由用户确认后自己点发送
   }
 
   private void doPublishPost() {
