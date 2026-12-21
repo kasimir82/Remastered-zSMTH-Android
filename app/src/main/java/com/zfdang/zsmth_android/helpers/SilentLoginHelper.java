@@ -31,8 +31,8 @@ public class SilentLoginHelper {
   private static final String TAG = "SilentLogin";
   // 老登录页 index.html/bbslogin1203.php 已 502; 新登录在 www2 首页(极验 v4)。
   // 静默登录里的这个 WebView 仅用于取 guest cookie 基线, 用 www2 即可。
-  private static final String LOGIN_URL = "https://www2.newsmth.net/";
-  public static final String COOKIE_URL = "https://www2.newsmth.net/";
+  private static final String LOGIN_URL = "https://www.newsmth.net/";
+  public static final String COOKIE_URL = "https://www.newsmth.net/";
   // cookie 名兼容新旧(新: __Host-www2-UTMPxxx / 旧: main[UTMPxxx]), 统一走 UtmpCookie
   private static final int POLL_INTERVAL_MS = 1000;
   private static final int MAX_POLL = 20; // 最多等 20 秒

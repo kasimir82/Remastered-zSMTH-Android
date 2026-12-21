@@ -65,7 +65,7 @@ public final class WebviewCookieHandler implements CookieJar {
     }
     /** 读取当前WebView cookie里的UTMP三件套 */
     private static String[] readTripleFromWebView() {
-        String url = "https://www2.newsmth.net/";
+        String url = "https://www.newsmth.net/";
         return new String[]{
             com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId(url),
             com.zfdang.zsmth_android.helpers.UtmpCookie.readKey(url),
@@ -112,7 +112,7 @@ public final class WebviewCookieHandler implements CookieJar {
     public static void restoreTripleIfNeeded(WebView view) {
         if (System.currentTimeMillis() >= sLoginProtectUntil || sProtectedTriple == null) return;
         try {
-            String uid = com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId("https://www2.newsmth.net/");
+            String uid = com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId("https://www.newsmth.net/");
             boolean isGuest = uid == null || uid.isEmpty() || "guest".equalsIgnoreCase(uid) || "deleted".equalsIgnoreCase(uid);
             if (!isGuest) return; // 还是真登录态，不用写回
             // 写回真三件套
@@ -149,7 +149,7 @@ public final class WebviewCookieHandler implements CookieJar {
         boolean hasRealUtmp = false;
         for (Cookie c : cookies) {
             if (c.name() == null) continue;
-            if ("__Host-www2-UTMPUSERID".equals(c.name()) || "main[UTMPUSERID]".equals(c.name())) {
+            if ("__Host-desktop-UTMPUSERID".equals(c.name()) || "__Host-www2-UTMPUSERID".equals(c.name()) || "main[UTMPUSERID]".equals(c.name())) {
                 String v = c.value();
                 if (v == null || v.isEmpty() || "guest".equalsIgnoreCase(v) || "deleted".equalsIgnoreCase(v)) {
                     hasGuestUtmp = true;
@@ -212,7 +212,7 @@ public final class WebviewCookieHandler implements CookieJar {
 
     /** 实验版：读取当前cookie里的UTMPUSERID(登录用户名)，用于判断本地是否已登录 */
     private static String readUtmpUserId() {
-        return com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId("https://www2.newsmth.net/");
+        return com.zfdang.zsmth_android.helpers.UtmpCookie.readUserId("https://www.newsmth.net/");
     }
 
     @Override
