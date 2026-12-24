@@ -86,8 +86,8 @@
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:label="@string/title_activity_mail_content"
             android:theme="@style/AppTheme.NoActionBar"></activity>
-        <!-- // OpenGLRenderer: Shape too large to be rendered into a texture (1428x42739, max=8192x8192) -->
-        <!-- so we disable hardwareAccelerated for postListActivity & FSImageViewer -->
+        <!-- FSImageViewer 已改为 SubsamplingScaleImageView 分块渲染，单块不超过纹理上限，
+             故恢复硬件加速；仅超大动图在 MyPhotoView 内单独降级软件层。 -->
         <activity
             android:name=".PostListActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
@@ -107,7 +107,6 @@
         <activity
             android:name=".FSImageViewerActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
-            android:hardwareAccelerated="false"
             android:label="@string/title_activity_fullscreen_image_viewer"
             android:theme="@style/FullscreenTheme"></activity>
         <provider
