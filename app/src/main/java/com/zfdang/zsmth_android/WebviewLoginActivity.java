@@ -180,6 +180,43 @@ public class WebviewLoginActivity extends SMTHBaseActivity {
             @Override
             public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
                 String msg = consoleMessage.message();
+                // Only accept the app's one-shot request on the expected login origin.
+                if (msg != null && msg.startsWith("[SMTH] VERIFY_TOUCH ") && mWebView != null) {
+                    try {
+                        android.net.Uri current = android.net.Uri.parse(mWebView.getUrl());
+                        String host = current.getHost();
+                        if ("https".equals(current.getScheme())
+                                && ("www.newsmth.net".equals(host) || "www2.newsmth.net".equals(host))) {
+                            org.json.JSONObject point = new org.json.JSONObject(
+                                    msg.substring("[SMTH] VERIFY_TOUCH ".length()));
+                            final WebView target = mWebView;
+                            float x = (float) (point.getDouble("x") * target.getWidth());
+                            float y = (float) (point.getDouble("y") * target.getWidth());
+                            if (x > 0 && x < target.getWidth() && y > 0 && y < target.getHeight()
+                                    && target.hasWindowFocus()) {
+                                long time = android.os.SystemClock.uptimeMillis();
+                                android.view.MotionEvent down = android.view.MotionEvent.obtain(
+                                        time, time, android.view.MotionEvent.ACTION_DOWN, x, y, 0);
+                                down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                                target.dispatchTouchEvent(down);
+                                down.recycle();
+                                target.postDelayed(() -> {
+                                    if (mWebView != target || isFinishing()) return;
+                                    android.view.MotionEvent up = android.view.MotionEvent.obtain(
+                                            time, android.os.SystemClock.uptimeMillis(),
+                                            android.view.MotionEvent.ACTION_UP, x, y, 0);
+                                    up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                                    target.dispatchTouchEvent(up);
+                                    up.recycle();
+                                    Log.i(TAG, "AUTO_VERIFY_NATIVE_TOUCH");
+                                }, 80);
+                            }
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "Auto verify touch failed", e);
+                    }
+                    return true;
+                }
                 String src = consoleMessage.sourceId();
                 Log.i(TAG, "Console: " + msg + " -- " + src + ":" + consoleMessage.lineNumber());
                 // 诊断: JS console 全量写本地 zsmth_debug.log(logcat会被冲走)。

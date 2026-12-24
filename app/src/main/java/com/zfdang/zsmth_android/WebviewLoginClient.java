@@ -20,11 +20,11 @@ import org.json.JSONObject;
 /**
  * 水木 2026-12-17 新版登录链路(www2 首页):
  *   https://www2.newsmth.net/  -> 表单 #f_login(#id/#pwd/#b_login)
- *     -> 点登录 -> GeeTest v4 极验浮层 #geetest_login(必须真人点)
+ *     -> 点登录 -> GeeTest v4 极验浮层 #geetest_login
  *       -> 验证成功 -> 页面 JS POST /nForum/user/ajax_login.json 建会话
  *       -> location.replace('/nForum/#!mainpage')
  *
- * 本类只自动填入账号密码(不自动提交), 让用户手动点登录 + 极验。
+ * 本类自动填写、提交登录，并延迟点击验证条一次。额外验证仍由用户完成。
  * 登录成功与否通过 Cookie main[UTMPUSERID] 非 guest 且 UTMPKEY 变化判断。
  */
 public class WebviewLoginClient extends WebViewClient {
@@ -128,7 +128,7 @@ public class WebviewLoginClient extends WebViewClient {
     /**
      * 水木 2026-12-17 新版登录页(www2 首页): 表单 #f_login, 输入 #id / #pwd, 按钮 #b_login。
      * 流程: 自动填账号密码 -> 自动点 #b_login -> 页面 JS verify() 弹 <dialog> 极验浮层
-     *       -> 用户真人点极验 -> onSuccess 自动 POST ajax_login.json 建会话。
+     *       -> 延迟点击极验验证条 -> onSuccess 自动 POST ajax_login.json 建会话。
      * 注意: 必须"点 #b_login"(走 .click()), 而不是 form.submit()——
      *       form 的 submit 事件被 verify() 拦截并 preventDefault, 只有点按钮才弹极验 dialog。
      * 极验面板用 CSS 放大 1.3 倍, 方便手指点。
@@ -226,6 +226,42 @@ public class WebviewLoginClient extends WebViewClient {
                 // 验证面板(点按钮后弹出的图): 满宽
                 + "[class*=\"geetest_box_wrap_\"],[class*=\"geetest_box_\"]{width:100%!important;max-width:100%!important;}';"
                 + "document.head.appendChild(st);}"
+                // 验证条可见后等待 800–1800ms，仅点击一次；用户操作时取消。
+                + "(function(){"
+                + "if(window.__smthVerifyAutoStarted)return;"
+                + "window.__smthVerifyAutoStarted=true;"
+                + "var end=Date.now()+60000, pending=false, finished=false, delayTimer;"
+                + "function visible(el){"
+                + " if(!el||!el.isConnected)return false;"
+                + " var r=el.getBoundingClientRect(),s=getComputedStyle(el);"
+                + " return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&!el.disabled;"
+                + "}"
+                + "function findButton(){"
+                + " return document.querySelector('#geetest_login [class*=\"geetest_btn_click\"],dialog[open] [class*=\"geetest_btn_click\"]');"
+                + "}"
+                + "function stop(){finished=true;clearInterval(scan);clearTimeout(delayTimer);}"
+                + "function manual(e){if(e.isTrusted)stop();}"
+                + "document.addEventListener('pointerdown',manual,true);"
+                + "window.addEventListener('pagehide',stop,{once:true});"
+                + "var scan=setInterval(function(){"
+                + " if(finished||Date.now()>end){stop();document.removeEventListener('pointerdown',manual,true);return;}"
+                + " var b=findButton();"
+                + " if(pending||!visible(b))return;"
+                + " pending=true;"
+                + " var delay=800+Math.floor(Math.random()*1001);"
+                + " console.log('[SMTH] AUTO_VERIFY_SCHEDULED delay='+delay);"
+                + " delayTimer=setTimeout(function(){"
+                + "  pending=false;"
+                + "  if(finished)return;"
+                + "  if(document.hidden||!visible(b)||findButton()!==b)return;"
+                + "  stop();"
+                + "  document.removeEventListener('pointerdown',manual,true);"
+                + "  var r=b.getBoundingClientRect();"
+                + "  console.log('[SMTH] VERIFY_TOUCH '+JSON.stringify({x:(r.left+r.width/2)/innerWidth,y:(r.top+r.height/2)/innerWidth}));"
+                + "  console.log('[SMTH] AUTO_VERIFY_CLICK');"
+                + " },delay);"
+                + "},250);"
+                + "})();"
                 + "L('PROBE_READY CSS_GEETEST');"
                 + "})();";
 

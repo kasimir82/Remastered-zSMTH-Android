@@ -28,7 +28,6 @@ import com.github.chrisbanes.photoview.OnPhotoTapListener;
 import com.jude.swipbackhelper.SwipeBackHelper;
 import com.zfdang.SMTHApplication;
 import com.zfdang.zsmth_android.fresco.FrescoUtils;
-import com.zfdang.zsmth_android.fresco.MyPhotoView;
 import com.zfdang.zsmth_android.helpers.FileSizeUtil;
 import com.zfdang.zsmth_android.helpers.ShareImageHelper;
 import java.io.BufferedInputStream;
@@ -89,6 +88,10 @@ public class FSImageViewerActivity extends AppCompatActivity implements OnPhotoT
 
     // find parameters from parent
     mURLs = getIntent().getStringArrayListExtra(SMTHApplication.ATTACHMENT_URLS);
+    if (mURLs == null) {
+      String[] arr = getIntent().getStringArrayExtra(SMTHApplication.ATTACHMENT_URLS);
+      if (arr != null) mURLs = new ArrayList<>(java.util.Arrays.asList(arr));
+    }
     assert mURLs != null;
     int pos = getIntent().getIntExtra(SMTHApplication.ATTACHMENT_CURRENT_POS, 0);
     if (pos < 0 || pos >= mURLs.size()) {
@@ -131,12 +134,7 @@ public class FSImageViewerActivity extends AppCompatActivity implements OnPhotoT
         int position = mViewPager.getCurrentItem();
         mTargetImagePath = mURLs.get(position);
 
-        View currentView = mPagerAdapter.mCurrentView;
-        mTargetImageAnimation = false;
-        if (currentView instanceof MyPhotoView) {
-          MyPhotoView photoView = (MyPhotoView) currentView;
-          mTargetImageAnimation = photoView.isAnimation();
-        }
+        mTargetImageAnimation = mPagerAdapter.isCurrentImageAnimation();
         saveImageToFile();
       }
     });

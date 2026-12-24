@@ -42,6 +42,11 @@ public class HackyViewPager extends ViewPager {
   @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
     if (!isLocked) {
       try {
+        // 静态大图放大后由 SubsamplingScaleImageView 自己做平移，ViewPager 不拦截
+        if (getAdapter() instanceof FSImagePagerAdapter
+            && ((FSImagePagerAdapter) getAdapter()).isCurrentImageZoomed()) {
+          return false;
+        }
         return super.onInterceptTouchEvent(ev);
       } catch (IllegalArgumentException e) {
         e.printStackTrace();

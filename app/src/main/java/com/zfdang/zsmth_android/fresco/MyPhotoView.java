@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
+import android.view.View;
 import com.facebook.common.references.CloseableReference;
 import com.facebook.datasource.DataSource;
 import com.facebook.drawee.backends.pipeline.Fresco;
@@ -112,6 +113,9 @@ public class MyPhotoView extends PhotoView {
                   CloseableStaticBitmap closeableStaticBitmap = (CloseableStaticBitmap) image;
                   final Bitmap bitmap = closeableStaticBitmap.getUnderlyingBitmap();
                   if (bitmap != null) {
+                    // 超长动图超过 GPU 纹理上限(8192)时单独降级软件层，避免 OpenGLRenderer Shape too large
+                    setLayerType(bitmap.getWidth() > 8192 || bitmap.getHeight() > 8192
+                        ? View.LAYER_TYPE_SOFTWARE : View.LAYER_TYPE_NONE, null);
                     setImageBitmap(bitmap);
                   }
                 }
