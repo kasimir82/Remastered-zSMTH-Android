@@ -1,6 +1,5 @@
 package com.zfdang.zsmth_android.newsmth;
 
-import com.zfdang.zsmth_android.BuildConfig;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -39,7 +38,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
-import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -47,12 +45,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import javax.net.ssl.HostnameVerifier;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSession;
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 import io.reactivex.Observable;
 import io.reactivex.annotations.NonNull;
@@ -123,51 +115,6 @@ public class SMTHHelper {
     return result;
   }
 
-  // https://stackoverflow.com/questions/25509296/trusting-all-certificates-with-okhttp
-  private static OkHttpClient getUnsafeOkHttpClient() {
-    try {
-      // Create a trust manager that does not validate certificate chains
-      final TrustManager[] trustAllCerts = new TrustManager[] {
-          new X509TrustManager() {
-            @Override
-            public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType)
-                throws CertificateException {
-            }
-
-            @Override
-            public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType)
-                throws CertificateException {
-            }
-
-            @Override
-            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-              return new java.security.cert.X509Certificate[] {};
-            }
-          }
-      };
-
-      // Install the all-trusting trust manager
-      final SSLContext sslContext = SSLContext.getInstance("SSL");
-      sslContext.init(null, trustAllCerts, new java.security.SecureRandom());
-      // Create an ssl socket factory with our all-trusting manager
-      final SSLSocketFactory sslSocketFactory = sslContext.getSocketFactory();
-
-      OkHttpClient.Builder builder = new OkHttpClient.Builder();
-      builder.sslSocketFactory(sslSocketFactory, (X509TrustManager) trustAllCerts[0]);
-      builder.hostnameVerifier(new HostnameVerifier() {
-        @Override
-        public boolean verify(String hostname, SSLSession session) {
-          return true;
-        }
-      });
-
-      OkHttpClient okHttpClient = builder.build();
-      return okHttpClient;
-    } catch (Exception e) {
-      throw new RuntimeException(e);
-    }
-  }
-
   // protected constructor, can only be called by getInstance
   protected SMTHHelper() {
 
@@ -180,7 +127,8 @@ public class SMTHHelper {
     int cacheSize = 250 * 1024 * 1024; // 250 MiB
     Cache cache = new Cache(httpCacheDirectory, cacheSize);
 
-    mHttpClient = getUnsafeOkHttpClient().newBuilder().addInterceptor(logging).addInterceptor(new Interceptor() {
+    WebviewCookieHandler cookies = new WebviewCookieHandler();
+    mHttpClient = new OkHttpClient.Builder().addInterceptor(logging).addInterceptor(new Interceptor() {
       @Override
       public Response intercept(Chain chain) throws IOException {
         // 水木 2026-12-17 改版: 新版 nForum(desktop-php85) 要求 X-NForum-Desktop:85,
@@ -192,33 +140,10 @@ public class SMTHHelper {
             .header("Origin", "https://www.newsmth.net")
             .header("Referer", "https://www.newsmth.net/nForum/")
             .build();
-        Response response = chain.proceed(request);
-
-        // DEBUG: 记录发帖/回帖/发信相关接口的原始响应体，用于分析站方敏感词/审核拦截
-        if (BuildConfig.DEBUG) {
-          String url = request.url().toString();
-          if (url.contains("ajax_post") || url.contains("ajax_add") || url.contains("ajax_send")
-              || url.contains("ajax_edit") || url.contains("ajax_forward")) {
-            try {
-              okio.BufferedSource source = response.body().source();
-              source.request(Long.MAX_VALUE); // 读完整 body
-              okio.Buffer buffer = source.getBuffer().clone();
-              String body = buffer.readUtf8();
-              String detail = "URL=" + url + " | HTTP=" + response.code()
-                  + " | Allow=" + response.header("Allow")
-                  + " | REQHDR=" + request.headers().toString().replace("\n", " ")
-                  + " | RESPHDR=" + response.headers().toString().replace("\n", " ")
-                  + " | BODY=" + body;
-              Log.d("PublishRawResp", detail);
-              com.zfdang.zsmth_android.helpers.LoginFailureLogger.log("publish_raw_response", detail);
-            } catch (Throwable t) {
-              Log.w("PublishRawResp", "read body failed", t);
-            }
-          }
-        }
-        return response;
+        // 发帖和站内信响应可能含正文、身份信息和会话头，不在调试日志中保存原文。
+        return chain.proceed(request);
       }
-    }).addNetworkInterceptor(new Interceptor() {
+    }).addInterceptor(new ForumTransport(cookies)).addNetworkInterceptor(new Interceptor() {
       // for error response, do not cache its content
       @Override
       public Response intercept(Chain chain) throws IOException {
@@ -255,7 +180,7 @@ public class SMTHHelper {
           return originalResponse.newBuilder().header("Cache-Control", "no-cache").build();
         }
       }
-    }).cookieJar(new WebviewCookieHandler()) // https://gist.github.com/scitbiz/8cb6d8484bb20e47d241cc8e117fa705
+    }).cookieJar(cookies) // https://gist.github.com/scitbiz/8cb6d8484bb20e47d241cc8e117fa705
         .cache(cache).readTimeout(15, TimeUnit.SECONDS).connectTimeout(10, TimeUnit.SECONDS).build();
 
     // mRetrofit = new Retrofit.Builder()
@@ -279,39 +204,16 @@ public class SMTHHelper {
    * 通过实际访问 FamilyLife 版面 ajax 验证登录态是否真的有效（不能只信 json 的 session 接口）。
    * 用 FamilyLife 而非 NewExpress：后者有积分门槛，积分不足的已登录账号访问会返回错误页被误判未登录。
    * 同步阻塞调用，须在 IO 线程执行。
-   * 判定异常：HTTP 非200 / 返回体为空或过短 / 含未登录或错误页的 ASCII 结构特征(GBK编码，中文不可用)。
-   * @return true=登录态有效；false=异常(应视为未登录)
+   * 网络故障、服务端异常或页面结构变化时返回 UNKNOWN，不触发退出。
    */
-  public static boolean isSessionValidByBoard() {
+  public static SessionCheck checkBoardSession() {
     try {
       retrofit2.Response<String> resp = getInstance().wService.keepAlive().execute();
-      if (resp == null || !resp.isSuccessful()) {
-        android.util.Log.w("SMTHHelper", "session check: keepAlive http failed "
-            + (resp == null ? "null" : resp.code()));
-        return false;
-      }
-      String body = resp.body();
-      if (body == null || body.trim().length() < 200) {
-        android.util.Log.w("SMTHHelper", "session check: body too short "
-            + (body == null ? 0 : body.trim().length()));
-        return false;
-      }
-      // 页面是 GBK 编码，中文关键词会乱码，故只用 ASCII 结构特征判断。
-      // 关键教训：登录状态下页面模板依然保留登录框 DOM(u_login_id/login_form)，
-      // 不能用这些"登录表单特征"判未登录——那会把已登录误判掉。
-      // 可靠区分：未登录返回约6KB的 page404 错误页，无帖子列表；
-      //          已登录返回几十KB的版面页，含帖子列表 board-list/title_9。
-      String lower = body.toLowerCase(java.util.Locale.US);
-      boolean isErrorPage = lower.contains("page404") || lower.contains("class=\"error\"");
-      boolean hasBoardList = lower.contains("board-list") || lower.contains("title_9");
-      boolean valid = !isErrorPage && hasBoardList;
-      android.util.Log.d("SMTHHelper", "session check: len=" + body.length()
-          + " isErrorPage=" + isErrorPage + " hasBoardList=" + hasBoardList
-          + " -> " + (valid ? "VALID" : "INVALID"));
-      return valid;
-    } catch (Throwable t) {
-      android.util.Log.w("SMTHHelper", "session check exception: " + t.getMessage());
-      return false;
+      if (resp == null) return SessionCheck.UNKNOWN;
+      return SessionCheck.classify(resp.code(), resp.body());
+    } catch (Exception e) {
+      Log.w("SMTHHelper", "session check unavailable: " + e.getClass().getSimpleName());
+      return SessionCheck.UNKNOWN;
     }
   }
 
@@ -918,7 +820,8 @@ public class SMTHHelper {
     return max;
   }
 
-  public static List<Topic> ParseBoardTopicsFromWWW(String content) {
+  public static List<Topic> ParseBoardTopicsFromWWW(String content, String board) {
+    final long receivedAt = System.currentTimeMillis();
     List<Topic> results = new ArrayList<>();
     if (content == null) {
       return results;
@@ -1034,20 +937,16 @@ public class SMTHHelper {
         }
       }
 
-      // 把帖子的发帖/回复日期与时间写入本地缓存。
-      // 服务端对「今天」的时间返回 HH:mm:ss（精确），对更早的只返回 yyyy-MM-dd；
-      // 缓存把两种都存下来，纯时刻里的精确时间过了今天服务端就不再给。
-      if (topic.getTopicID() != null && !topic.getTopicID().isEmpty()) {
-        com.zfdang.zsmth_android.helpers.TopicTimeCache.getInstance().save(
-            topic.getTopicID(), topic.getPublishDate(), topic.getReplyDate());
-      }
-
       // Log.d("ParseBoardTopics", topic.toString());
       if (topic.getTitle() != null && topic.getTitle().length() > 0) {
         results.add(topic);
       }
     }
 
+    if (results.isEmpty() && doc.select("table.board-list").isEmpty()) {
+      throw new IllegalStateException("Missing board list");
+    }
+    com.zfdang.zsmth_android.helpers.TopicTimeCache.getInstance().resolvePage(board, results, receivedAt);
     return results;
   }
 
@@ -1219,7 +1118,7 @@ public class SMTHHelper {
     return doc.select("table.m-table tr.no-read").size();
   }
 
-  public static List<Mail> ParseMailsFromWWW(String content) {
+  public static List<Mail> ParseMailsFromWWW(String content, MailListContent resultPage) {
     List<Mail> mails = new ArrayList<>();
 
     Document doc = Jsoup.parse(content);
@@ -1241,7 +1140,7 @@ public class SMTHHelper {
       Element i = is.first();
       String totalMails = i.text();
       // Log.d(TAG, "ParseMailsFromWWW: " + totalMails);
-      MailListContent.setTotalMails(Integer.parseInt(totalMails));
+      resultPage.setTotalMails(Integer.parseInt(totalMails));
     }
 
     // <li class="page-select"><a title="当前页">1</a></li>

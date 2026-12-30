@@ -26,17 +26,15 @@ import com.zfdang.zsmth_android.models.Mail;
 import com.zfdang.zsmth_android.models.MailListContent;
 import com.zfdang.zsmth_android.newsmth.AjaxResponse;
 import com.zfdang.zsmth_android.newsmth.SMTHHelper;
-import io.reactivex.ObservableSource;
 import io.reactivex.annotations.NonNull;
 import io.reactivex.disposables.Disposable;
+import io.reactivex.disposables.CompositeDisposable;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import okhttp3.ResponseBody;
 import io.reactivex.Observable;
 import io.reactivex.Observer;
 import io.reactivex.android.schedulers.AndroidSchedulers;
-import io.reactivex.functions.Function;
 import io.reactivex.schedulers.Schedulers;
 
 /**
@@ -75,6 +73,9 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
 
   private String currentFolder = INBOX_LABEL;
   private int currentPage;
+  private final MailListContent inbox = new MailListContent();
+  private final CompositeDisposable requests = new CompositeDisposable();
+  private boolean loading;
 
   /**
    * Mandatory empty constructor for the fragment manager to instantiate the
@@ -136,7 +137,7 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
     recyclerView.setLayoutManager(linearLayoutManager);
     recyclerView.setItemAnimator(new DefaultItemAnimator());
     recyclerView.addItemDecoration(new DividerItemDecoration(getActivity(), LinearLayoutManager.VERTICAL, 0));
-    recyclerView.setAdapter(new MailRecyclerViewAdapter(MailListContent.MAILS, mListener));
+    recyclerView.setAdapter(new MailRecyclerViewAdapter(inbox.MAILS, mListener));
 
     // enable endless loading
     mScrollListener = new EndlessRecyclerOnScrollListener(linearLayoutManager) {
@@ -166,7 +167,7 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
     colorNormal = getResources().getColor(R.color.status_text_night);
     colorBlue = getResources().getColor(R.color.blue_text_night);
 
-    if (MailListContent.MAILS.size() == 0) {
+    if (inbox.MAILS.size() == 0) {
       LoadMailsFromBeginning();
     }
 
@@ -186,8 +187,11 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
 
       @Override public void onSwiped(final RecyclerView.ViewHolder viewHolder, int direction) {
         int position = viewHolder.getAdapterPosition();
-        Mail mail = MailListContent.MAILS.get(position);
-        if (!mail.isCategory) {
+        if (position == RecyclerView.NO_POSITION || position >= inbox.MAILS.size()) return;
+        final Mail mail = inbox.MAILS.get(position);
+        if (mail.isCategory) {
+          recyclerView.getAdapter().notifyItemChanged(position);
+        } else {
           String type = "mail";
           String mailId = mail.getMailIDFromURL();
           if (mail.referIndex != null && mail.referIndex.length() > 0) {
@@ -195,6 +199,10 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
             mailId = mail.referIndex;
           }
 
+          if (TextUtils.isEmpty(mailId)) {
+            recyclerView.getAdapter().notifyItemChanged(position);
+            return;
+          }
           Map<String, String> mails = new HashMap<String, String>();
           String mailKey = String.format("m_%s", mailId);
           mails.put(mailKey, "on");
@@ -204,20 +212,24 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
               .subscribeOn(Schedulers.io())
               .observeOn(AndroidSchedulers.mainThread())
               .subscribe(new Observer<AjaxResponse>() {
-                @Override public void onSubscribe(@NonNull Disposable disposable) {
-
-                }
+                @Override public void onSubscribe(@NonNull Disposable disposable) { requests.add(disposable); }
 
                 @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
                   // Log.d(TAG, "onNext: " + ajaxResponse.toString());
+                  int index = inbox.MAILS.indexOf(mail);
+                  if (index < 0) return;
                   if (ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK) {
-                    MailListContent.MAILS.remove(viewHolder.getAdapterPosition());
-                    recyclerView.getAdapter().notifyItemRemoved(viewHolder.getAdapterPosition());
+                    inbox.MAILS.remove(index);
+                    recyclerView.getAdapter().notifyItemRemoved(index);
+                  } else {
+                    recyclerView.getAdapter().notifyItemChanged(index);
                   }
                   Toast.makeText(getActivity(), ajaxResponse.getAjax_msg(), Toast.LENGTH_SHORT).show();
                 }
 
                 @Override public void onError(@NonNull Throwable e) {
+                  int index = inbox.MAILS.indexOf(mail);
+                  if (index >= 0) recyclerView.getAdapter().notifyItemChanged(index);
                   Toast.makeText(SMTHApplication.getAppContext(), "删除邮件失败!\n" + e.toString(), Toast.LENGTH_LONG).show();
                 }
 
@@ -244,7 +256,12 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
     }
     // 外部(如「我的」页面入口/通知)设置 folder 后同步菜单显示状态
     if (getActivity() != null) getActivity().invalidateOptionsMenu();
-    //        Log.d(TAG, "setCurrentFolder: " + folder);
+    if (getView() != null) {
+      highlightCurrentFolder();
+      LoadMailsFromBeginning();
+    } else {
+      inbox.clear();
+    }
   }
 
   public void highlightCurrentFolder() {
@@ -294,123 +311,57 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
   }
 
   public void LoadMoreMails() {
-    // LoadMore will be re-enabled in clearLoadingHints.
-    // if we return here, loadMore will not be triggered again
+    if (loading || currentPage >= inbox.totalPages) return;
+    requestPage(currentPage + 1);
+  }
 
-    MainActivity activity = (MainActivity) getActivity();
-    if (activity != null && activity.pDialog != null && activity.pDialog.isShowing()) {
-      // loading in progress, do nothing
-      return;
-    }
-
-    if (currentPage >= MailListContent.totalPages) {
-      // reach the last page, do nothing
-      Mail mail = new Mail(".END.");
-      MailListContent.addItem(mail);
-
-      recyclerView.getAdapter().notifyItemChanged(MailListContent.MAILS.size() - 1);
-      return;
-    }
-
-    currentPage += 1;
-    LoadMailsOrReferPosts();
+  void clearMailbox() {
+    requests.clear();
+    currentPage = 0;
+    inbox.clear();
+    if (loading) clearLoadingHints();
+    if (recyclerView != null) recyclerView.getAdapter().notifyDataSetChanged();
   }
 
   public void LoadMailsFromBeginning() {
-    currentPage = 1;
-    MailListContent.clear();
-    recyclerView.getAdapter().notifyDataSetChanged();
-
+    clearMailbox();
     showLoadingHints();
-    LoadMailsOrReferPosts();
+    requestPage(1);
   }
 
-  public void LoadMailsOrReferPosts() {
-    if (TextUtils.equals(currentFolder, INBOX_LABEL) || TextUtils.equals(currentFolder, OUTBOX_LABEL) || TextUtils.equals(currentFolder,
-        DELETED_LABEL)) {
-      // Load mails
-      LoadMails();
-    } else {
-      // Load refer posts
-      LoadReferPosts();
-    }
-  }
-
-  public void LoadReferPosts() {
-    // Log.d(TAG, "LoadReferPosts: " + currentPage);
+  private void requestPage(int page) {
+    loading = true;
     SMTHHelper helper = SMTHHelper.getInstance();
-
-    helper.wService.getReferPosts(currentFolder, Integer.toString(currentPage)).flatMap(new Function<ResponseBody, ObservableSource<Mail>>() {
-      @Override public ObservableSource<Mail> apply(@NonNull ResponseBody responseBody) throws Exception {
-        try {
-          String response = responseBody.string();
-          List<Mail> results = SMTHHelper.ParseMailsFromWWW(response);
-          return Observable.fromIterable(results);
-        } catch (Exception e) {
-          Toast.makeText(SMTHApplication.getAppContext(), "加载文章提醒失败\n" + e.toString(), Toast.LENGTH_LONG).show();
-        }
-        return null;
+    Observable<ResponseBody> source = isReferFolder()
+        ? helper.wService.getReferPosts(currentFolder, Integer.toString(page))
+        : helper.wService.getUserMails(currentFolder, Integer.toString(page));
+    requests.add(source.subscribeOn(Schedulers.io()).map(body -> {
+      MailListContent result = new MailListContent();
+      result.MAILS.addAll(SMTHHelper.ParseMailsFromWWW(body.string(), result));
+      return result;
+    }).observeOn(AndroidSchedulers.mainThread()).subscribe(result -> {
+      int start = inbox.MAILS.size();
+      currentPage = page;
+      inbox.totalPages = result.totalPages;
+      inbox.MAILS.addAll(result.MAILS);
+      if (!result.MAILS.isEmpty()) {
+        recyclerView.getAdapter().notifyItemRangeInserted(start, result.MAILS.size());
+        if (page == 1) recyclerView.scrollToPosition(0);
       }
-    }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread()).subscribe(new Observer<Mail>() {
-      @Override public void onSubscribe(@NonNull Disposable disposable) {
-
-      }
-
-      @Override public void onNext(@NonNull Mail mail) {
-        // Log.d(TAG, "onNext: " + mail.toString());
-        MailListContent.addItem(mail);
-        recyclerView.getAdapter().notifyItemChanged(MailListContent.MAILS.size() - 1);
-      }
-
-      @Override public void onError(@NonNull Throwable e) {
-        clearLoadingHints();
-        Toast.makeText(getActivity(), "加载相关文章失败！\n" + e.toString(), Toast.LENGTH_LONG).show();
-
-      }
-
-      @Override public void onComplete() {
-        clearLoadingHints();
-        recyclerView.smoothScrollToPosition(0);
-      }
-    });
+      clearLoadingHints();
+    }, error -> {
+      clearLoadingHints();
+      Toast.makeText(getActivity(), "加载列表失败，请重试", Toast.LENGTH_LONG).show();
+    }));
   }
 
-  public void LoadMails() {
-    // Log.d(TAG, "LoadMails: " + currentPage);
-    SMTHHelper helper = SMTHHelper.getInstance();
-
-    helper.wService.getUserMails(currentFolder, Integer.toString(currentPage)).flatMap(new Function<ResponseBody, ObservableSource<Mail>>() {
-      @Override public ObservableSource<Mail> apply(@NonNull ResponseBody responseBody) throws Exception {
-        try {
-          String response = responseBody.string();
-          List<Mail> results = SMTHHelper.ParseMailsFromWWW(response);
-          return Observable.fromIterable(results);
-        } catch (Exception e) {
-          Toast.makeText(SMTHApplication.getAppContext(), "加载邮件错误\n" + e.toString(), Toast.LENGTH_SHORT).show();
-        }
-        return null;
-      }
-    }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread()).subscribe(new Observer<Mail>() {
-      @Override public void onSubscribe(@NonNull Disposable disposable) {
-
-      }
-
-      @Override public void onNext(@NonNull Mail mail) {
-        // Log.d(TAG, "onNext: " + mail.toString());
-        MailListContent.addItem(mail);
-        recyclerView.getAdapter().notifyItemChanged(MailListContent.MAILS.size() - 1);
-      }
-
-      @Override public void onError(@NonNull Throwable e) {
-        clearLoadingHints();
-        Toast.makeText(SMTHApplication.getAppContext(), "加载邮件列表失败！\n" + e.toString(), Toast.LENGTH_LONG).show();
-      }
-
-      @Override public void onComplete() {
-        clearLoadingHints();
-        recyclerView.smoothScrollToPosition(0);
-      }
-    });
+  @Override public void onDestroyView() {
+    requests.clear();
+    if (loading) clearLoadingHints();
+    recyclerView.setAdapter(null);
+    recyclerView = null;
+    mScrollListener = null;
+    super.onDestroyView();
   }
 
   public void showLoadingHints() {
@@ -419,6 +370,7 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
   }
 
   public void clearLoadingHints() {
+    loading = false;
     // disable progress bar
     MainActivity activity = (MainActivity) getActivity();
     if (activity != null) {
@@ -432,8 +384,8 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
   }
 
   public void markMailAsReaded(final int position) {
-    if (position >= 0 && position < MailListContent.MAILS.size()) {
-      final Mail mail = MailListContent.MAILS.get(position);
+    if (position >= 0 && position < inbox.MAILS.size()) {
+      final Mail mail = inbox.MAILS.get(position);
       if (!mail.isNew) return;
 
       // only referred post need explicit marking. for mails, there is no need to mark
@@ -450,16 +402,15 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
           .subscribeOn(Schedulers.io())
           .observeOn(AndroidSchedulers.mainThread())
           .subscribe(new Observer<AjaxResponse>() {
-            @Override public void onSubscribe(@NonNull Disposable disposable) {
-
-            }
+            @Override public void onSubscribe(@NonNull Disposable disposable) { requests.add(disposable); }
 
             @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
               // Log.d(TAG, "onNext: " + ajaxResponse.toString());
               if (ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK) {
-                // succeed to mark the post as read in remote
+                int index = inbox.MAILS.indexOf(mail);
+                if (index < 0 || !mail.isNew) return;
                 mail.isNew = false;
-                recyclerView.getAdapter().notifyItemChanged(position);
+                recyclerView.getAdapter().notifyItemChanged(index);
                 // 看完一条回复就同步递减未读数，减到 0 自动清红点
                 if (TextUtils.equals(currentFolder, REPLY_LABEL)
                     && getActivity() instanceof MainActivity) {
@@ -557,20 +508,20 @@ public class MailListFragment extends Fragment implements View.OnClickListener {
         .subscribeOn(Schedulers.io())
         .observeOn(AndroidSchedulers.mainThread())
         .subscribe(new Observer<AjaxResponse>() {
-          @Override public void onSubscribe(@NonNull Disposable disposable) {}
+          @Override public void onSubscribe(@NonNull Disposable disposable) { requests.add(disposable); }
           @Override public void onError(@NonNull Throwable e) {
             Toast.makeText(getActivity(), "全部已读失败!\n" + e.toString(), Toast.LENGTH_LONG).show();
           }
           @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
             if (ajaxResponse.getAjax_st() == AjaxResponse.AJAX_RESULT_OK) {
               // 本地把所有未读标记清掉并刷新列表
-              for (Mail mail : MailListContent.MAILS) {
+              for (Mail mail : inbox.MAILS) {
                 mail.isNew = false;
               }
               if (recyclerView.getAdapter() != null) recyclerView.getAdapter().notifyDataSetChanged();
               Toast.makeText(getActivity(), "已全部标记为已读", Toast.LENGTH_SHORT).show();
               // 清掉底部「我的」tab 的红点
-              if (getActivity() instanceof MainActivity) {
+              if (REPLY_LABEL.equals(folder) && getActivity() instanceof MainActivity) {
                 ((MainActivity) getActivity()).clearReplyBadge();
               }
             } else {

@@ -9,6 +9,8 @@ import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.work.Data;
 import androidx.work.ExistingWorkPolicy;
+import com.zfdang.zsmth_android.helpers.LoginStateManager;
+import com.zfdang.zsmth_android.helpers.LoginState;
 import androidx.work.OneTimeWorkRequest;
 import androidx.work.WorkManager;
 import androidx.work.WorkRequest;
@@ -51,7 +53,7 @@ public class MaintainUserStatusWorker extends Worker {
         Data myData = getInputData();
         // schedule the next worker
         boolean repeat = myData.getBoolean(REPEAT, false);
-        if (repeat) {
+        if (repeat && !isStopped()) {
             enqueueNextWorker();
         }
 
@@ -60,18 +62,8 @@ public class MaintainUserStatusWorker extends Worker {
     }
 
     private void doWorkInternal() {
-        // This describes what will happen when service is triggered
-        // process here:
-        // 1. get user status
-        // 2.1 if it's not guest, go to step 3
-        // 2.2 if login-with-guesture-verification is used, go to step 3; otherwise try to login;
-        // 2.2.1 if login success, get user status (2.2.1.1) again. go to step 3
-        // 2.2.2 if login failed, go to step 3
-        // 3. check whether user status == SMTHApplication.activeUser
-        // 3.1 if they are same, just return SMTHApplication.activeUser
-        // 3.2 if not, get real face URL
-        // 4. if user status is a different user, send notification to receiver to update navigationView
-
+        final long generation = LoginStateManager.currentGeneration();
+        if (isStopped() || LoginStateManager.isUserLoggedOut()) return;
         final SMTHHelper helper = SMTHHelper.getInstance();
 
         //Log.d(TAG, "1.0 get current UserStatus from remote");
@@ -146,36 +138,21 @@ public class MaintainUserStatusWorker extends Worker {
         }).subscribe(new DisposableObserver<UserStatus>() {
             @Override
             public void onNext(UserStatus userStatus) {
-                //Log.d(TAG, "4.0 onNext: " + userStatus.toString());
-                // cache user if necessary, so we don't have to query User avatar url again in the future
-                boolean updateUserIcon = false;
-                if (!TextUtils.equals(userStatus.getId(), SMTHApplication.displayedUserId)) {
-                    // active user is null, or active user is different with userstatus, update the icon
-                    // Log.d(TAG, "onNext: " + "4.1 cache userStatus as activeUser");
-                    updateUserIcon = true;
-                }
-                // 状态机统一验证：访问NewExpress版面实际验证，结果直接修正三态。
+                if (isStopped()) return;
                 // 本 onNext 在 IO 线程，用同步版验证（内部有网络请求）。
-                com.zfdang.zsmth_android.helpers.LoginState verifiedState =
-                    com.zfdang.zsmth_android.helpers.LoginStateManager.refreshStateSync();
-                android.util.Log.d(com.zfdang.zsmth_android.helpers.LoginThrottle.TAG_DBG,
-                    "Worker.onNext: state=" + verifiedState + " (jsonId=" + userStatus.getId() + ")");
-                if (verifiedState != com.zfdang.zsmth_android.helpers.LoginState.LOGGED_IN) {
-                    userStatus.setId("guest"); // 走未登录分支，UI 刷新为未登录 + 触发自动重登
-                }
-
-                SMTHApplication.activeUser = userStatus;
-
+                LoginState verifiedState = LoginStateManager.refreshStateSync(generation);
                 String message = "";
-                if (SMTHApplication.isValidUser()) {
-                    // get message if user is valid user
-                    message = getNotificationMessage(SMTHApplication.activeUser);
-                } else {
-                    // 未登录：先尝试后台静默登录，不立即弹登录页打扰用户。
-                    // 成功→静默恢复；需要验证码→通知页面层弹可见 WebView；失败→才提示重新登录。
-                    trySilentLogin();
-                    // 仍更新头像为游客态（UI 一致性），但去掉自动弹登录的提示
-                    // message 留空，由静默登录回调决定后续提示
+                synchronized (LoginStateManager.class) {
+                    if (isStopped() || generation != LoginStateManager.currentGeneration()
+                            || verifiedState != LoginStateManager.getState() || verifiedState == LoginState.USER_LOGGED_OUT) return;
+                    // JSON 暂报 guest 时不能覆盖刚刚验证的登录态。
+                    if (verifiedState == LoginState.LOGGED_IN) {
+                        if ("guest".equalsIgnoreCase(userStatus.getId())) return;
+                    } else {
+                        userStatus.setId("guest");
+                    }
+                    SMTHApplication.activeUser = userStatus;
+                    if (SMTHApplication.isValidUser()) message = getNotificationMessage(userStatus);
                 }
 
                 UserStatusReceiver receiver = SMTHApplication.mUserStatusReceiver;
@@ -202,22 +179,6 @@ public class MaintainUserStatusWorker extends Worker {
             public void onComplete() {
             }
         });
-    }
-
-    /**
-     * 后台会话失效处理。
-     * 2026-12-18 改版: 水木登录加了极验 GeeTest v4(必须真人点), 后台静默登录注定超时失败,
-     * 白等 20 秒还弹"正在重新登录"骚扰用户。因此后台不再尝试静默登录,
-     * 只标记会话失效; 用户下次在前台点帖子/版面时由 LoginRecoveryHelper 弹手动登录框。
-     */
-    private void trySilentLogin() {
-        android.util.Log.d(com.zfdang.zsmth_android.helpers.LoginThrottle.TAG_DBG,
-            "Worker.trySilentLogin SKIP: geetest era, manual login required (no background silent login)");
-        com.zfdang.zsmth_android.helpers.DiagLogger.log("Worker", "SILENT_SKIP",
-            com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
-            "geetest era: session lost, wait for foreground manual login");
-        // 标记会话失效，让前台发现时弹手动登录
-        com.zfdang.zsmth_android.helpers.LoginStateManager.onSessionLost("worker: geetest era no silent login");
     }
 
     public String getNotificationMessage(UserStatus userStatus) {
@@ -247,6 +208,6 @@ public class MaintainUserStatusWorker extends Worker {
                         .setInitialDelay(SMTHApplication.INTERVAL_TO_CHECK_MESSAGE, TimeUnit.MINUTES)
                         .setInputData(inputData.build())
                         .build();
-        WorkManager.getInstance(getApplicationContext()).enqueueUniqueWork(WORKER_ID, ExistingWorkPolicy.KEEP,userStatusWorkRequest);
+        WorkManager.getInstance(getApplicationContext()).enqueueUniqueWork(WORKER_ID, ExistingWorkPolicy.APPEND_OR_REPLACE, userStatusWorkRequest);
     }
 }

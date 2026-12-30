@@ -1,6 +1,8 @@
 package com.zfdang.zsmth_android.helpers;
 
 import android.util.Log;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
 
 import com.zfdang.zsmth_android.Settings;
 import com.zfdang.zsmth_android.newsmth.SMTHHelper;
@@ -29,13 +31,27 @@ public final class LoginStateManager {
     private static final long MIN_RELOGIN_INTERVAL_MS = 1L * 60 * 1000;
 
     /** 冷启动门禁：会话验证是否完成 / 会话是否有效；信息流刷新须等登录就绪 */
-    private static volatile boolean sColdStartSessionChecked = false;
-    private static volatile boolean sColdStartSessionValid = false;
-    /** 会话无效后，明确收到重登成功才算数（不能用isLoggedIn，那是可能过期的旧状态） */
-    private static volatile boolean sColdStartReLoginSucceeded = false;
-    private static final long FEED_GATE_TIMEOUT_MS = 15000L;
-    private static final long FEED_GATE_POLL_MS = 400L;
-    private static android.os.Handler sFeedGateHandler;
+    private static volatile long sessionGeneration;
+
+    public static synchronized long currentGeneration() {
+        return sessionGeneration;
+    }
+    // 只发布就绪通知。订阅者按当前会话再核对，不能用旧通知恢复已注销的账号。
+    private static volatile boolean sessionConfirmed;
+    private static final MutableLiveData<Long> feedReady = new MutableLiveData<>();
+
+    public static LiveData<Long> feedSessionReady() {
+        return feedReady;
+    }
+
+    public static synchronized boolean isFeedSessionReady() {
+        return sessionConfirmed && isLoggedIn();
+    }
+
+    private static void confirmSession() {
+        sessionConfirmed = true;
+        feedReady.postValue(sessionGeneration);
+    }
 
     private LoginStateManager() {}
 
@@ -58,9 +74,9 @@ public final class LoginStateManager {
     // ============ 状态转换（事件驱动） ============
 
     /** 登录成功（真提交表单并拿到新会话）→ LOGGED_IN，记录时间、清限流 */
-    public static void onLoginSuccess(String userId) {
+    public static synchronized void onLoginSuccess(String userId) {
+        sessionGeneration++;
         Log.d(TAG_DBG, "onLoginSuccess ENTER userId=" + userId);
-        sColdStartReLoginSucceeded = true;
         Settings s = Settings.getInstance();
         s.setLoginState(LoginState.LOGGED_IN.name());
         s.setLastLoginTime(System.currentTimeMillis());
@@ -76,13 +92,14 @@ public final class LoginStateManager {
         com.zfdang.zsmth_android.FeedFragment.invalidateCache();
         // 清除OkHttp帖子缓存，避免旧会话的"未登录"页面被新会话复用
         PostCacheCleaner.clearAsync("login success: " + userId);
+        confirmSession();
         Log.i(TAG, "onLoginSuccess -> LOGGED_IN, " + userId);
         DiagLogger.log("LoginState", "LOGIN_SUCCESS", DiagLogger.PASS, "userId=" + userId);
     }
 
     /** 静默登录成功：转 LOGGED_IN + 上1分钟锁 */
-    public static void onSilentLoginSuccess(String userId) {
-        sColdStartReLoginSucceeded = true;
+    public static synchronized void onSilentLoginSuccess(String userId) {
+        if (isUserLoggedOut()) return;
         onLoginSuccess(userId);
         Settings.getInstance().setAutoLoginLockedUntil(System.currentTimeMillis() + SILENT_SUCCESS_LOCK_MS);
         Log.i(TAG, "onSilentLoginSuccess -> LOGGED_IN, lock 1min");
@@ -90,10 +107,13 @@ public final class LoginStateManager {
     }
 
     /** 用户主动注销 → USER_LOGGED_OUT，禁止自动登录 */
-    public static void onUserLogout() {
+    public static synchronized void onUserLogout() {
+        sessionGeneration++;
+        sessionConfirmed = false;
         Log.d(TAG_DBG, "onUserLogout ENTER");
         Settings s = Settings.getInstance();
         s.setLoginState(LoginState.USER_LOGGED_OUT.name());
+        com.zfdang.zsmth_android.FeedFragment.invalidateCache();
         s.setLoginCooldownUntil(0);
         s.setAutoLoginLockedUntil(0);
         s.setLastLoginTime(0);
@@ -112,7 +132,7 @@ public final class LoginStateManager {
     }
 
     /** 任何登录失败 → SESSION_LOST（区别于用户主动退出！） */
-    public static void onLoginFailed(String reason) {
+    public static synchronized void onLoginFailed(String reason) {
         Log.e(TAG_DBG, "onLoginFailed ENTER reason=" + reason);
         DiagLogger.log("LoginState", "ON_FAILED", DiagLogger.FAIL, "reason=" + reason);
         Settings s = Settings.getInstance();
@@ -121,6 +141,7 @@ public final class LoginStateManager {
             Log.i(TAG, "onLoginFailed skipped: already USER_LOGGED_OUT");
             return;
         }
+        sessionConfirmed = false;
         s.setLoginState(LoginState.SESSION_LOST.name());
         s.setUserOnline(true);  // 保留自动登录意愿：SESSION_LOST 应允许自动重登
         s.setLastLoginSuccess(false);
@@ -136,10 +157,11 @@ public final class LoginStateManager {
      * 状态仍是 SESSION_LOST（不是 USER_LOGGED_OUT，因为不是用户主动退出），
      * 但 user_online=false 让 canAutoLogin() 返回 false，暂停自动重试。
      */
-    public static void onPasswordError() {
+    public static synchronized void onPasswordError() {
         Log.w(TAG_DBG, "onPasswordError -> SESSION_LOST, auto login PAUSED");
         Settings s = Settings.getInstance();
         if (s.getLoginState().equals(LoginState.USER_LOGGED_OUT.name())) return;
+        sessionConfirmed = false;
         s.setLoginState(LoginState.SESSION_LOST.name());
         s.setUserOnline(false);  // 撤销自动登录意愿：错误密码不能自动重试
         s.setLastLoginSuccess(false);
@@ -148,10 +170,11 @@ public final class LoginStateManager {
     }
 
     /** 会话被确认失效（版面验证失败）→ SESSION_LOST，不改 user_online（仍允许自愈重登） */
-    public static void onSessionLost(String reason) {
+    public static synchronized void onSessionLost(String reason) {
         Settings s = Settings.getInstance();
         // USER_LOGGED_OUT 态不被后台验证覆盖
         if (s.getLoginState().equals(LoginState.USER_LOGGED_OUT.name())) return;
+        sessionConfirmed = false;
         s.setLoginState(LoginState.SESSION_LOST.name());
         s.setUserOnline(true);  // 被动失效：保持自动登录意愿
         // 不主动写UTMP cookie：登录态完全靠状态机，cookie由服务端下发。
@@ -161,8 +184,7 @@ public final class LoginStateManager {
     }
 
     /** 会话被确认有效 → LOGGED_IN（后台自愈，但不刷新lastLoginTime以免打乱节流） */
-    public static void onSessionValid() {
-        sColdStartReLoginSucceeded = true;
+    public static synchronized void onSessionValid() {
         Settings s = Settings.getInstance();
         if (s.getLoginState().equals(LoginState.USER_LOGGED_OUT.name())) return;
         s.setLoginState(LoginState.LOGGED_IN.name());
@@ -170,6 +192,7 @@ public final class LoginStateManager {
         s.setLastLoginSuccess(true);
         if (s.getLoginCooldownUntil() != 0) s.setLoginCooldownUntil(0);
         s.setLoginRestrictionReason("");
+        confirmSession();
         Log.i(TAG, "onSessionValid -> LOGGED_IN");
     }
 
@@ -180,84 +203,18 @@ public final class LoginStateManager {
 
     // ============ 会话验证（判定已登录的权威方式） ============
 
-    /**
-     * 冷启动专用校正：验证服务端会话，若实际有效但状态机不是LOGGED_IN，强制纠正。
-     * 解决"状态机停在USER_LOGGED_OUT但cookie/会话实际有效"的死锁——
-     * 此时版面能刷但"我的"页显示未登录，用户登录又因"窗口过多"被拒，无法自愈。
-     * 只在MainActivity.onCreate(真正冷启动)调用一次，运行状态不触发。
-     */
-    public static void reconcileOnColdStart() {
+    /** 主动注销优先，只有本次会话的有效验证可以放行冷启动刷新。 */
+    public static synchronized void reconcileOnColdStart() {
+        final long generation = sessionGeneration;
         final LoginState before = getState();
-        Log.d(TAG_DBG, "reconcileOnColdStart ENTER state=" + before);
-        LoginValidator.verify(userId -> {
-            sColdStartSessionChecked = true;
-            if (userId == null) {
-                sColdStartSessionValid = false;
-                Log.d(TAG_DBG, "reconcileOnColdStart: server session INVALID, keep " + before);
-                return;
+        if (before == LoginState.USER_LOGGED_OUT) return;
+        LoginValidator.check(result -> {
+            synchronized (LoginStateManager.class) {
+                if (generation != sessionGeneration || before != getState() || result.userId == null) return;
+                if (isLoggedIn()) confirmSession();
+                else onSessionValid();
             }
-            sColdStartSessionValid = true;
-            // 服务端会话有效
-            if (getState() == LoginState.LOGGED_IN) {
-                Log.d(TAG_DBG, "reconcileOnColdStart: already LOGGED_IN, no change");
-                return;
-            }
-            // 强制纠正为LOGGED_IN(绕过onSessionValid对USER_LOGGED_OUT的保护)
-            Settings s = Settings.getInstance();
-            s.setLoginState(LoginState.LOGGED_IN.name());
-            s.setUserOnline(true);
-            s.setLastLoginSuccess(true);
-            s.setLoginCooldownUntil(0);
-            s.setLoginRestrictionReason("");
-            Log.w(TAG_DBG, "reconcileOnColdStart: FORCE " + before + " -> LOGGED_IN (session valid, user=" + userId + ")");
         });
-    }
-
-    /**
-     * 冷启动信息流刷新门禁。
-     * - 会话有效 → 立即刷新
-     * - 会话无效 → 等重登成功(状态机转LOGGED_IN)才刷新；15秒超时/失败则取消
-     * 登录动作由reconcileOnColdStart+Worker自动进行，这里只等待结果。
-     */
-    public static void waitForFeedRefresh(final Runnable onReady) {
-        // 用户主动注销态：直接不刷信息流（连等都不等）。
-        // 注销后即使cookie残留导致服务端会话仍有效，也不该继续拉需要登录的内容。
-        if (getState() == LoginState.USER_LOGGED_OUT) {
-            Log.d(TAG_DBG, "feed gate: USER_LOGGED_OUT -> skip feed refresh entirely");
-            return;
-        }
-        // 必须先等冷启动验证完成(sColdStartSessionChecked)，不能提前用isLoggedIn()——
-        // 进程刚起来时状态机可能还是上次持久化的LOGGED_IN，但会话其实已过期。
-        if (sColdStartSessionChecked && isLoggedIn()
-                && (sColdStartSessionValid || sColdStartReLoginSucceeded)) {
-            Log.d(TAG_DBG, "feed gate: LOGGED_IN confirmed (valid=" + sColdStartSessionValid
-                + ", relogin=" + sColdStartReLoginSucceeded + "), refresh now");
-            if (onReady != null) onReady.run();
-            return;
-        }
-        // 冷启动检查未完成或会话失效：起轮询等待，最多15秒
-        if (sFeedGateHandler == null) {
-            sFeedGateHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-        }
-        final long deadline = System.currentTimeMillis() + FEED_GATE_TIMEOUT_MS;
-        Log.d(TAG_DBG, "feed gate: waiting for login (15s timeout)");
-        Runnable poll = new Runnable() {
-            @Override public void run() {
-                if (sColdStartSessionChecked && isLoggedIn()
-                        && (sColdStartSessionValid || sColdStartReLoginSucceeded)) {
-                    Log.d(TAG_DBG, "feed gate: LOGGED_IN confirmed (valid=" + sColdStartSessionValid
-                        + ", relogin=" + sColdStartReLoginSucceeded + "), refresh now");
-                    if (onReady != null) onReady.run();
-                    return;
-                }
-                if (System.currentTimeMillis() >= deadline) {
-                    Log.w(TAG_DBG, "feed gate: TIMEOUT 15s, cancel feed refresh");
-                    return; // 超时取消，不刷新
-                }
-                sFeedGateHandler.postDelayed(this, FEED_GATE_POLL_MS);
-            }
-        };
-        sFeedGateHandler.post(poll);
     }
 
     /**
@@ -265,61 +222,37 @@ public final class LoginStateManager {
      * 访问 NewExpress 版面验证会话，按结果修正状态并返回。
      */
     public static LoginState refreshStateSync() {
-        LoginState before = getState();
-        if (before == LoginState.USER_LOGGED_OUT) {
-            Log.d(TAG_DBG, "refreshStateSync SKIP: USER_LOGGED_OUT");
-            return before;
-        }
-        String userId = LoginValidator.verifySync();
-        LoginState after;
-        if (userId != null) {
-            onSessionValid();
-            after = LoginState.LOGGED_IN;
-        } else if (before == LoginState.LOGGED_IN
-                && com.zfdang.zsmth_android.WebviewCookieHandler.isLoginProtected()) {
-            // 登录保护期内服务端仍可能对版面请求下发 guest（会话刚建立还没完全生效），
-            // 此时版面验证失败不代表真的掉线，保持 LOGGED_IN，等保护期结束后的检查再说。
-            DiagLogger.log("LoginState", "VERIFY_FAILED_IN_PROTECT", DiagLogger.FAIL,
-                "board verify failed but login protect active, keep LOGGED_IN");
-            after = LoginState.LOGGED_IN;
-        } else {
-            onSessionLost("board verify failed");
-            after = LoginState.SESSION_LOST;
-        }
-        Log.d(TAG_DBG, "refreshStateSync: " + before + " -> " + after);
-        return after;
+        return refreshStateSync(sessionGeneration);
     }
 
-    /**
-     * 异步访问 NewExpress 版面实际验证会话，按结果修正状态。
-     * getState() 读缓存供UI秒显；本方法在检查点调用以保证准确。
-     */
-    public static void refreshState(final StateCallback callback) {
-        final LoginState before = getState();
-        // 用户主动退出态：不做网络验证，直接返回（避免cookie残留被误判成已登录）
+    public static LoginState refreshStateSync(long generation) {
+        LoginState before = getState();
+        if (before == LoginState.USER_LOGGED_OUT) return before;
+        return applyCheck(generation, before, LoginValidator.verifySync());
+    }
+
+    public static void refreshState(StateCallback callback) {
+        long generation = sessionGeneration;
+        LoginState before = getState();
         if (before == LoginState.USER_LOGGED_OUT) {
-            Log.d(TAG_DBG, "refreshState SKIP: USER_LOGGED_OUT");
             if (callback != null) callback.onResult(before);
             return;
         }
-        LoginValidator.verify(userId -> {
-            LoginState after;
-            if (userId != null) {
-                onSessionValid();
-                after = LoginState.LOGGED_IN;
-            } else if (before == LoginState.LOGGED_IN
-                    && com.zfdang.zsmth_android.WebviewCookieHandler.isLoginProtected()) {
-                // 同上：登录保护期内的版面验证失败不可信，保持 LOGGED_IN
-                DiagLogger.log("LoginState", "VERIFY_FAILED_IN_PROTECT", DiagLogger.FAIL,
-                    "board verify failed but login protect active, keep LOGGED_IN");
-                after = LoginState.LOGGED_IN;
-            } else {
-                onSessionLost("board verify failed");
-                after = LoginState.SESSION_LOST;
-            }
-            Log.d(TAG_DBG, "refreshState: " + before + " -> " + after);
+        LoginValidator.check(result -> {
+            LoginState after = applyCheck(generation, before, result);
             if (callback != null) callback.onResult(after);
         });
+    }
+
+    private static synchronized LoginState applyCheck(long generation, LoginState before, LoginValidator.Result result) {
+        if (generation != sessionGeneration || before != getState() || isUserLoggedOut()
+                || result.state == com.zfdang.zsmth_android.newsmth.SessionCheck.UNKNOWN) return getState();
+        if (result.userId != null) {
+            onSessionValid();
+        } else if (before == LoginState.LOGGED_IN && !com.zfdang.zsmth_android.WebviewCookieHandler.isLoginProtected()) {
+            onSessionLost("board verify failed");
+        }
+        return getState();
     }
 
     public interface StateCallback {

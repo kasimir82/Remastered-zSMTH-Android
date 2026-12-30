@@ -78,8 +78,8 @@ public class ComposePostActivity extends SMTHBaseActivity {
   private ComposePostContext mPostContext;
 
   // used to show progress while publishing
-  private static int totalSteps = 1;
-  private static int currentStep = 1;
+  private int totalSteps = 1;
+  private int currentStep = 1;
 
   private int postPublishResult = 0;
   private String postPublishMessage = null;
@@ -98,7 +98,8 @@ public class ComposePostActivity extends SMTHBaseActivity {
 
   private File cameraAttachment;
   private boolean importingImages;
-  private boolean reportSending;
+  private boolean sending;
+  private AlertDialog publishDialog;
 
   // 回帖时「发布方式」弹窗的自动兜底时间：到时无人操作即按「正常发送」
   private static final long PUBLISH_METHOD_TIMEOUT_MS = 10_000L;
@@ -252,7 +253,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
     // init controls from Intent
     initFromIntent();
 
-    restorePostContentFromCache();
+    if (savedInstanceState == null) restorePostContentFromCache();
 
     // open keypads
     KeyboardLess.$show(this, mContent);
@@ -262,7 +263,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
   private void restorePostContentFromCache() {
     if (isChildSafetyReport()) return;
     final String content = Settings.getInstance().getPostCache();
-    if (content != null && content.length() > 0 && content.length() != mContent.getText().toString().length()) {
+    if (content != null && content.length() > 0 && !content.equals(mContent.getText().toString())) {
       AlertDialog.Builder alertDialogBuilder = new AlertDialog.Builder(ComposePostActivity.this);
       alertDialogBuilder.setTitle("恢复缓存的内容?")
           .setMessage(StringUtils.getEllipsizedMidString(content, 240))
@@ -296,6 +297,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
 
   @Override protected void onPause() {
     // this method will also be called after activity.finish(), so we will have to set mContent.SetText("") before .finish()
+    if (publishDialog != null) publishDialog.dismiss();
     super.onPause();
     savePostContentToCache();
   }
@@ -444,6 +446,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
   }
 
   public void publishPost() {
+    if (sending || (publishDialog != null && publishDialog.isShowing())) return;
     // 回帖场景：点发送先弹确认窗(正常发送/取消)，10 秒无操作自动正常发送。
     if (!isRetriedPublish && mPostContext != null
         && mPostContext.getComposingMode() == ComposePostContext.MODE_REPLY_POST) {
@@ -489,7 +492,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
         @Override public void onFinish() {
           flowLog("AUTO CHOICE = NORMAL (10s timeout, no user action)");
           // 复用正常发送点击逻辑，保证与手点完全一致
-          normalButton.performClick();
+          if (dialog.isShowing() && !isFinishing() && !isDestroyed()) normalButton.performClick();
         }
       };
     } else {
@@ -511,6 +514,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
     });
     // 用户主动关掉弹窗（返回键 / 点空白处）视为放弃，不再自动发送
     dialog.setOnDismissListener(d -> {
+      if (publishDialog == dialog) publishDialog = null;
       if (countDownTimer != null) countDownTimer.cancel();
     });
     // 与复制文本对话框统一样式：底部弹出、宽度撑满、顶部圆角+描边
@@ -521,6 +525,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
       dialog.getWindow().setGravity(android.view.Gravity.BOTTOM);
     }
     flowLog("===== METHOD DIALOG SHOWN =====");
+    publishDialog = dialog;
     dialog.show();
     if (countDownTimer != null) {
       countDownTimer.start(); // 立刻回调一次 onTick，按钮初始即为「正常发送 10s」
@@ -528,7 +533,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
   }
 
   private void doPublishPost() {
-    if (isChildSafetyReport() && reportSending) return;
+    if (sending) return;
     if (isChildSafetyReport() && mContent.getText().toString().trim().isEmpty()) {
       mContent.setError(getString(R.string.child_safety_report_hint));
       mContent.requestFocus();
@@ -560,25 +565,26 @@ public class ComposePostActivity extends SMTHBaseActivity {
       return;
     }
 
-    reportSending = isChildSafetyReport();
+    sending = true;
+    mButton.setEnabled(false);
     postPublishResult = AjaxResponse.AJAX_RESULT_OK;
     postPublishMessage = "";
     lastResponse = null;
 
     final String progressHint = isChildSafetyReport() ? "提交举报中(%d/%d)..." : "发表文章中(%d/%d)...";
-    ComposePostActivity.totalSteps = 1;
-    ComposePostActivity.currentStep = 1;
+    totalSteps = 1;
+    currentStep = 1;
     if (mPhotos != null) {
-      ComposePostActivity.totalSteps += mPhotos.size();
+      totalSteps += mPhotos.size();
     }
 
-    showProgress(String.format(progressHint, ComposePostActivity.currentStep, ComposePostActivity.totalSteps));
+    showProgress(String.format(progressHint, currentStep, totalSteps));
 
     final SMTHHelper helper = SMTHHelper.getInstance();
 
     // update attachments
     final boolean bCompress = this.mCompress.isChecked();
-    Observable<AjaxResponse> resp1 = Observable.fromIterable(mPhotos).map(new Function<String, BytesContainer>() {
+    Observable<AjaxResponse> resp1 = Observable.fromIterable(new ArrayList<>(mPhotos)).map(new Function<String, BytesContainer>() {
       @Override public BytesContainer apply(@NonNull String filename) throws Exception {
         // captcha 图已是 JPEG Q10，直接用原始字节上传，避免被 saveBitmapToFile 以 Q85 重编码放大
         if (new File(filename).getName().startsWith("captcha-")) {
@@ -617,14 +623,6 @@ public class ComposePostActivity extends SMTHBaseActivity {
     if (!isChildSafetyReport() && Settings.getInstance().bUseSignature()) {
       postContent += "\n" + String.format("#发自%s", Settings.getInstance().getSignature());
     }
-    // [流程日志] 发送前的完整请求内容
-    flowLog("===== SEND REQUEST =====");
-    flowLog("mode=" + mPostContext.getComposingMode()
-        + " board=" + mPostContext.getBoardEngName()
-        + " title=" + mTitle.getText().toString()
-        + " attachments=" + (mPhotos == null ? 0 : mPhotos.size())
-        + " isRetried=" + isRetriedPublish);
-    flowLog("POST CONTENT >>>\n" + postContent + "\n<<< END CONTENT");
     Observable<AjaxResponse> resp2 = null;
     if (isChildSafetyReport() || mPostContext.getComposingMode() == ComposePostContext.MODE_NEW_MAIL
         || mPostContext.getComposingMode() == ComposePostContext.MODE_NEW_MAIL_TO_USER
@@ -644,7 +642,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
     }
 
     // process all these tasks one by one
-    Observable.concat(resp1, resp2)
+    PublishSequence.submit(resp1, resp2)
         .subscribeOn(Schedulers.io())
         .observeOn(AndroidSchedulers.mainThread())
         .subscribe(new Observer<AjaxResponse>() {
@@ -653,14 +651,8 @@ public class ComposePostActivity extends SMTHBaseActivity {
           }
 
           @Override public void onNext(@NonNull AjaxResponse ajaxResponse) {
-            // 详细记录站方返回的原始数据，供分析敏感词/审核拦截（写入本地文件）
-            String respDetail = "st=" + ajaxResponse.getAjax_st()
-                + " code=" + ajaxResponse.getAjax_code()
-                + " msg=" + ajaxResponse.getAjax_msg()
-                + " content=" + ajaxResponse.getContent()
-                + " group_id=" + ajaxResponse.getGroup_id();
-            Log.d(TAG, "publish response: " + respDetail + " | " + ajaxResponse.toString());
-            com.zfdang.zsmth_android.helpers.LoginFailureLogger.log("publish_response", respDetail);
+            if (isDestroyed()) return;
+            String respDetail = "st=" + ajaxResponse.getAjax_st() + " code=" + ajaxResponse.getAjax_code();
 
             // 检测站方的「含不当内容需审核」拦截：code=0405 或 msg 含关键词。
             // 站方此时 ajax_st 仍是 1(看似成功)，但实际未发出，必须拦截并让用户换方式重发。
@@ -674,8 +666,8 @@ public class ComposePostActivity extends SMTHBaseActivity {
             flowLog("isSensitive=" + isSensitive + " isRetried=" + isRetriedPublish);
             if (isSensitive && !isRetriedPublish) {
               sensitiveBlocked = true;
-              Log.w(TAG, "sensitive content blocked by server: code=" + code + " msg=" + msg);
-              LoginFailureLogger.log("sensitive_blocked", "code=" + code + " msg=" + msg);
+              Log.w(TAG, "sensitive content blocked by server: code=" + code);
+              LoginFailureLogger.log("sensitive_blocked", "code=" + code);
               return; // 不走 st 判断，也不更新 step，交给 onComplete 弹窗
             }
 
@@ -691,19 +683,22 @@ public class ComposePostActivity extends SMTHBaseActivity {
               postPublishMessage += ajaxResponse.getAjax_msg() + "\n";
             }
             lastResponse = ajaxResponse;
-            ComposePostActivity.currentStep++;
-            showProgress(String.format(progressHint, ComposePostActivity.currentStep, ComposePostActivity.totalSteps));
+            if (currentStep < totalSteps) showProgress(String.format(progressHint, ++currentStep, totalSteps));
           }
 
           @Override public void onError(@NonNull Throwable e) {
-            reportSending = false;
+            sending = false;
+            if (isDestroyed()) return;
+            mButton.setEnabled(true);
             dismissProgress();
             Toast.makeText(SMTHApplication.getAppContext(), "发生错误:\n" + e.toString(), Toast.LENGTH_LONG).show();
 
           }
 
           @Override public void onComplete() {
-            reportSending = false;
+            sending = false;
+            if (isDestroyed()) return;
+            mButton.setEnabled(true);
             dismissProgress();
 
             // 敏感词拦截：保留原文，弹出方式选择对话框让用户换方式重发
@@ -711,7 +706,6 @@ public class ComposePostActivity extends SMTHBaseActivity {
               sensitiveBlocked = false;
               blockedOriginalContent = mContent.getText().toString();
               flowLog("===== SENSITIVE BLOCKED -> DIALOG =====");
-              flowLog("blockedOriginalContent=\n" + blockedOriginalContent);
               Toast.makeText(ComposePostActivity.this,
                   "站方提示内容需审核，文章未发出。请选择其它发布方式。", Toast.LENGTH_LONG).show();
               showPublishMethodDialog(false); // 敏感词拦截：不自动重发，等用户明确选择
@@ -734,7 +728,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
               message = "操作失败! \n错误信息:\n" + postPublishMessage;
               Toast.makeText(ComposePostActivity.this, message, Toast.LENGTH_LONG).show();
             } else {
-              if (lastResponse != null) {
+              if (lastResponse != null && lastResponse.getAjax_msg() != null) {
                 // if we have valid last response, use the message.
                 message = lastResponse.getAjax_msg();
               } else {
@@ -789,7 +783,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
       mCaptchaProof = data.getParcelableExtra(PostCaptchaActivity.EXTRA_PROOF);
       if (mCaptchaProof != null && mCaptchaProof.isValid()) {
         com.zfdang.zsmth_android.helpers.DiagLogger.log("PostCaptcha", "RETRY_PUBLISH",
-            com.zfdang.zsmth_android.helpers.DiagLogger.PASS, mCaptchaProof.toString());
+            com.zfdang.zsmth_android.helpers.DiagLogger.PASS, "verification complete");
         // 极验成功, 自动重发(此时 mCaptchaProof 非空, 不会再次弹极验)
         doPublishPost();
         // proof 一次性使用, 发帖请求已发出即清空, 下次发帖需重新验证

@@ -10,7 +10,7 @@ import android.os.ResultReceiver;
  */
 @SuppressLint("ParcelCreator") public class UserStatusReceiver extends ResultReceiver {
 
-  private Receiver receiver;
+  private volatile Receiver receiver;
 
   public UserStatusReceiver(Handler handler) {
     super(handler);
@@ -21,13 +21,15 @@ import android.os.ResultReceiver;
   }
 
   @Override protected void onReceiveResult(int resultCode, Bundle resultData) {
-    if (receiver != null) {
-      receiver.onReceiveResult(resultCode, resultData);
+    Receiver current = receiver;
+    if (current != null) {
+      current.onReceiveResult(resultCode, resultData);
     }
   }
 
   public void onServiceFailed() {
-    receiver.onServerFailed();
+    Receiver current = receiver;
+    if (current != null) current.onServerFailed();
   }
 
   public interface Receiver {

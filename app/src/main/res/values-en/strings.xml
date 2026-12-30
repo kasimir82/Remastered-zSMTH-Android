@@ -164,4 +164,6 @@
   <string name="text_bomb_select_all">Select all</string>
   <string name="text_bomb_copy_selected">Copy selected</string>
   <string name="text_bomb_clear">Clear</string>
+  <string name="post_open_links">Open links in this post</string>
+  <string name="post_list_end">End of thread</string>
 </resources>

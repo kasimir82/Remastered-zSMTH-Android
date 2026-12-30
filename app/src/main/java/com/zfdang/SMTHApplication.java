@@ -56,7 +56,7 @@ public class SMTHApplication extends Application {
   public static final String NOTIFICATION_LOGIN_CAPTCHA = "需要验证码，请完成验证...";
 
   public static final int INTERVAL_TO_CHECK_MESSAGE = 2; // 2 minutes for interval to check messages
-  public static UserStatusReceiver mUserStatusReceiver = null;
+  public static volatile UserStatusReceiver mUserStatusReceiver = null;
 
   @Override
   protected void attachBaseContext(Context base) {

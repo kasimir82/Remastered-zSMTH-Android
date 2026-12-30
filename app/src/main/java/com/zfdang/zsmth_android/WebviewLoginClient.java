@@ -2,13 +2,11 @@ package com.zfdang.zsmth_android;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.net.http.SslError;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.webkit.CookieManager;
-import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -382,28 +380,5 @@ public class WebviewLoginClient extends WebViewClient {
     public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
         super.onReceivedError(view, errorCode, description, failingUrl);
         Log.e(TAG, "WebView error: " + description + " (code: " + errorCode + ") for URL: " + failingUrl);
-    }
-
-    @Override
-    public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-        try {
-            String host = (error != null && error.getUrl() != null) ? error.getUrl() : null;
-            if (host == null && view != null && view.getUrl() != null) {
-                host = view.getUrl();
-            }
-            Log.e(TAG, "onReceivedSslError for host: " + host + ", primaryError=" + (error != null ? error.getPrimaryError() : "null"));
-            if (host != null && host.contains("newsmth.net")) {
-                handler.proceed();
-                Log.w(TAG, "Proceeding SSL error for trusted host: " + host);
-            } else {
-                handler.cancel();
-                Log.w(TAG, "Cancelled SSL for host: " + host);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Exception in onReceivedSslError", e);
-            try {
-                handler.cancel();
-            } catch (Exception ignored) {}
-        }
     }
 }

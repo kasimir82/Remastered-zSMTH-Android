@@ -8,6 +8,16 @@ import android.database.sqlite.SQLiteOpenHelper;
 import android.util.Log;
 
 import com.zfdang.SMTHApplication;
+import com.zfdang.zsmth_android.models.Topic;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 帖子发帖/回复时间的本地缓存。
@@ -17,7 +27,7 @@ import com.zfdang.SMTHApplication;
  * 每条记录存 5 项：topicID / 发帖日期 / 发帖时间 / 最后回复日期 / 最后回复时间。
  * 时间字段在服务端只给日期时为空串。
  *
- * 只做存储/查询，不参与任何排序逻辑——排序侧如何引用由后续决定。
+ * 沿用 v2 表，topic_id 用「版面/帖子ID」隔离；读取旧数据时兼容纯数字 ID。
  */
 public final class TopicTimeCache {
   private static final String TAG = "TopicTimeCache";
@@ -61,7 +71,18 @@ public final class TopicTimeCache {
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-      db.execSQL("DROP TABLE IF EXISTS " + TABLE);
+      // 升级时保留已有时刻；旧表若缺少字段，只补字段。
+      List<String> columns = new ArrayList<>();
+      try (Cursor c = db.rawQuery("PRAGMA table_info(" + TABLE + ")", null)) {
+        while (c.moveToNext()) columns.add(c.getString(1));
+      }
+      if (!columns.isEmpty()) {
+        for (String field : new String[]{COL_PUB_DATE, COL_PUB_TIME, COL_REPLY_DATE, COL_REPLY_TIME}) {
+          if (!columns.contains(field)) {
+            db.execSQL("ALTER TABLE " + TABLE + " ADD COLUMN " + field + " TEXT DEFAULT ''");
+          }
+        }
+      }
       onCreate(db);
     }
   }
@@ -77,90 +98,163 @@ public final class TopicTimeCache {
     }
   }
 
-  /**
-   * 解析服务端原始时间字符串，分离日期与时间。
-   * - 纯时刻 HH:mm:ss / HH:mm → 日期=今天，时间=该时刻
-   * - 日期 yyyy-MM-dd → 日期=该值，时间=空串
-   * - 其它/空 → date 与 time 均为空串
-   */
-  public static DateTime parseDateTime(String raw) {
-    if (raw == null || raw.isEmpty()) return new DateTime("", "");
-    String text = raw.trim();
+  private static final TimeZone BEIJING = TimeZone.getTimeZone("Asia/Shanghai");
+  private static final Pattern RAW = Pattern.compile(
+      "(?:(\\d{4})-(\\d{1,2})-(\\d{1,2})\\s*)?(?:(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?");
+  private static final Pattern SPACE = Pattern.compile("\\p{Z}");
 
-    // 纯时刻：服务端对「今天」的时间就返回这种
-    java.util.regex.Matcher tm = java.util.regex.Pattern
-        .compile("^(\\d{1,2}):(\\d{2})(?::(\\d{2}))?").matcher(text);
-    if (tm.find()) {
-      String date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
-          .format(java.util.Calendar.getInstance().getTime());
-      String time;
-      if (tm.group(3) != null) {
-        time = String.format(java.util.Locale.US, "%02d:%02d:%02d",
-            Integer.parseInt(tm.group(1)), Integer.parseInt(tm.group(2)), Integer.parseInt(tm.group(3)));
-      } else {
-        time = String.format(java.util.Locale.US, "%02d:%02d:00",
-            Integer.parseInt(tm.group(1)), Integer.parseInt(tm.group(2)));
+  /** 每页只取一次时间，避免跨零点时把同一页分配给两个日期。 */
+  static DateTime parseDateTime(String raw, long now) {
+    String text = raw == null ? "" : SPACE.matcher(raw).replaceAll(" ").trim();
+    Matcher m = RAW.matcher(text);
+    if (text.isEmpty() || !m.matches()) return new DateTime("", "");
+    String date;
+    if (m.group(1) != null) {
+      date = m.group(1) + "-" + pad(m.group(2)) + "-" + pad(m.group(3));
+    } else {
+      // 23:59 的响应可能在次日 00:00 才到达，避免把它当作今晚的帖子。
+      java.util.Calendar c = java.util.Calendar.getInstance(BEIJING, Locale.US);
+      c.setTimeInMillis(now);
+      if (Integer.parseInt(m.group(4)) > c.get(java.util.Calendar.HOUR_OF_DAY) + 1) {
+        c.add(java.util.Calendar.DAY_OF_MONTH, -1);
       }
-      return new DateTime(date, time);
+      date = c.get(java.util.Calendar.YEAR) + "-" + pad("" + (c.get(java.util.Calendar.MONTH) + 1))
+          + "-" + pad("" + c.get(java.util.Calendar.DAY_OF_MONTH));
     }
-
-    // 日期：yyyy-MM-dd
-    java.util.regex.Matcher dm = java.util.regex.Pattern
-        .compile("^(\\d{4})-(\\d{1,2})-(\\d{1,2})").matcher(text);
-    if (dm.find()) {
-      String date = String.format(java.util.Locale.US, "%04d-%02d-%02d",
-          Integer.parseInt(dm.group(1)), Integer.parseInt(dm.group(2)), Integer.parseInt(dm.group(3)));
-      return new DateTime(date, "");
-    }
-
-    return new DateTime("", "");
+    String time = m.group(4) == null ? "" : pad(m.group(4)) + ":" + m.group(5) + ":"
+        + (m.group(6) == null ? "00" : m.group(6));
+    return new DateTime(date, time);
   }
 
-  /**
-   * 写入/更新一条帖子的时间。
-   * 发帖日期+时间一旦存下就不再覆盖（不会变）；
-   * 回复日期每次更新，回复时间仅在新值有时刻时更新（服务端只给日期时保留旧的精确时刻）。
-   */
-  public synchronized void save(String topicID, String publishRaw, String replyRaw) {
-    if (topicID == null || topicID.isEmpty()) return;
-    DateTime pub = parseDateTime(publishRaw);
-    DateTime rep = parseDateTime(replyRaw);
-    if (pub.date.isEmpty() && pub.time.isEmpty() && rep.date.isEmpty() && rep.time.isEmpty()) {
-      return; // 两个时间都解析不出来，不写
+  private static String pad(String n) { return n.length() == 1 ? "0" + n : n; }
+
+  // 日期可由服务器纠正；发帖时刻不可由日期覆盖。回复日期改变时则不能沿用旧时刻。
+  static TopicTime merge(TopicTime old, TopicTime incoming, boolean importing) {
+    if (old == null) return incoming;
+    String pd = incoming.publishDate.isEmpty() || (importing && !old.publishDate.isEmpty())
+        ? old.publishDate : incoming.publishDate;
+    String pt = old.publishTime;
+    if (pt.isEmpty() && (!importing || pd.equals(incoming.publishDate))) pt = incoming.publishTime;
+    String rd = incoming.replyDate;
+    String rt = incoming.replyTime;
+    if (rd.isEmpty() || (importing && old.replyDate.compareTo(rd) > 0)) {
+      rd = old.replyDate;
+      rt = old.replyTime;
+    } else if (rd.equals(old.replyDate) && (rt.isEmpty() || (importing && old.replyTime.compareTo(rt) > 0))) {
+      rt = old.replyTime;
     }
+    return new TopicTime(pd, pt, rd, rt);
+  }
+
+  static boolean legacyMatches(DateTime pub, TopicTime legacy) {
+    if (pub.date.isEmpty()) return false;
+    if (pub.date.equals(legacy.publishDate)) return true;
+    // 旧版用设备日期补全时刻。仅在旧设备时区能解释日期差异时才借用旧时刻。
+    if (legacy.publishTime.isEmpty()) return false;
+    java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+    fmt.setTimeZone(BEIJING);
+    fmt.setLenient(false);
     try {
-      SQLiteDatabase db = dbHelper.getWritableDatabase();
-      Cursor c = db.query(TABLE,
-          new String[] { COL_PUB_DATE, COL_PUB_TIME, COL_REPLY_DATE, COL_REPLY_TIME },
-          COL_ID + "=?", new String[] { topicID }, null, null, null);
+      java.util.Date instant = fmt.parse(pub.date + " " + legacy.publishTime);
+      java.text.SimpleDateFormat local = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US);
+      return legacy.publishDate.equals(local.format(instant));
+    } catch (java.text.ParseException e) {
+      return false;
+    }
+  }
 
-      String pubDate = pub.date, pubTime = pub.time;
-      String repDate = rep.date, repTime = rep.time;
-      boolean exists = c != null && c.moveToFirst();
-      if (exists) {
-        String oldPubDate = c.getString(c.getColumnIndexOrThrow(COL_PUB_DATE));
-        String oldPubTime = c.getString(c.getColumnIndexOrThrow(COL_PUB_TIME));
-        String oldRepDate = c.getString(c.getColumnIndexOrThrow(COL_REPLY_DATE));
-        String oldRepTime = c.getString(c.getColumnIndexOrThrow(COL_REPLY_TIME));
-        // 发帖不变：已有值就保留（尤其已存过精确时刻，不要被后来的纯日期覆盖）
-        if (oldPubDate != null && !oldPubDate.isEmpty()) pubDate = oldPubDate;
-        if (oldPubTime != null && !oldPubTime.isEmpty()) pubTime = oldPubTime;
-        // 回复：日期以新值为准；新值没时刻时，若日期没变则保留旧的精确时刻
-        if (rep.time.isEmpty() && repDate.equals(oldRepDate) && oldRepTime != null && !oldRepTime.isEmpty()) {
-          repTime = oldRepTime;
+  /** 先把能核实的历史时刻归到服务器日期，确认未丢精度后才允许删除旧键。 */
+  static TopicTime migrate(TopicTime scoped, TopicTime legacy, DateTime pub) {
+    if (legacy == null || !legacyMatches(pub, legacy)) return null;
+    if (!pub.time.isEmpty() && !legacy.publishTime.isEmpty() && !pub.time.equals(legacy.publishTime)) return null;
+    if (scoped != null && !scoped.publishTime.isEmpty() && !legacy.publishTime.isEmpty()
+        && !scoped.publishTime.equals(legacy.publishTime)) return null;
+    TopicTime corrected = new TopicTime(pub.date, legacy.publishTime, legacy.replyDate, legacy.replyTime);
+    TopicTime result = merge(scoped, corrected, true);
+    if (!legacy.publishTime.isEmpty() && !legacy.publishTime.equals(result.publishTime)) return null;
+    return result;
+  }
+
+  private static String key(String board, String id) {
+    return board == null || board.isEmpty() ? id : board + "/" + id;
+  }
+
+  private static final String[] FIELDS = {COL_ID, COL_PUB_DATE, COL_PUB_TIME, COL_REPLY_DATE, COL_REPLY_TIME};
+
+  private static Map<String, TopicTime> read(SQLiteDatabase db, List<String> keys) {
+    Map<String, TopicTime> found = new HashMap<>();
+    // 兼容较旧 SQLite 的绑定变量数量限制。
+    for (int i = 0; i < keys.size(); i += 500) {
+      List<String> chunk = keys.subList(i, Math.min(i + 500, keys.size()));
+      String args = android.text.TextUtils.join(",", java.util.Collections.nCopies(chunk.size(), "?"));
+      try (Cursor c = db.query(TABLE, FIELDS, COL_ID + " IN (" + args + ")",
+          chunk.toArray(new String[0]), null, null, null)) {
+        while (c.moveToNext()) {
+          found.put(c.getString(0), new TopicTime(nullToEmpty(c.getString(1)), nullToEmpty(c.getString(2)),
+              nullToEmpty(c.getString(3)), nullToEmpty(c.getString(4))));
         }
-        c.close();
       }
+    }
+    return found;
+  }
 
-      ContentValues values = new ContentValues();
-      values.put(COL_ID, topicID);
-      values.put(COL_PUB_DATE, pubDate);
-      values.put(COL_PUB_TIME, pubTime);
-      values.put(COL_REPLY_DATE, repDate);
-      values.put(COL_REPLY_TIME, repTime);
-      db.insertWithOnConflict(TABLE, null, values, SQLiteDatabase.CONFLICT_REPLACE);
-    } catch (Throwable t) {
-      Log.w(TAG, "save failed for " + topicID + ": " + t.getMessage());
+  private static void put(SQLiteDatabase db, String id, TopicTime t) {
+    ContentValues v = new ContentValues();
+    v.put(COL_ID, id);
+    v.put(COL_PUB_DATE, t.publishDate);
+    v.put(COL_PUB_TIME, t.publishTime);
+    v.put(COL_REPLY_DATE, t.replyDate);
+    v.put(COL_REPLY_TIME, t.replyTime);
+    if (db.insertWithOnConflict(TABLE, null, v, SQLiteDatabase.CONFLICT_REPLACE) == -1) {
+      throw new android.database.sqlite.SQLiteException("Cannot store topic time");
+    }
+  }
+
+  public synchronized void resolvePage(String board, List<Topic> topics, long now) {
+    if (topics.isEmpty()) return;
+    try {
+      resolvePage(dbHelper.getWritableDatabase(), board, topics, now);
+    } catch (RuntimeException e) {
+      Log.w(TAG, "Time cache unavailable, using page timestamps", e);
+    }
+  }
+
+  static void resolvePage(SQLiteDatabase db, String board, List<Topic> topics, long now) {
+    List<String> keys = new ArrayList<>();
+    for (Topic t : topics) {
+      String id = t.getTopicID();
+      if (id == null || id.isEmpty()) continue;
+      keys.add(key(board, id));
+      keys.add(id);
+    }
+    db.beginTransaction();
+    try {
+      Map<String, TopicTime> found = read(db, keys);
+      for (Topic t : topics) {
+        String id = t.getTopicID();
+        if (id == null || id.isEmpty()) continue;
+        String k = key(board, id);
+        DateTime pub = parseDateTime(t.getPublishDate(), now);
+        DateTime rep = parseDateTime(t.getReplyDate(), now);
+        TopicTime old = found.get(k);
+        TopicTime legacy = found.get(id);
+        // 老备份没有版面信息。只在日期可核对且时刻不冲突时认领。
+        TopicTime migrated = k.equals(id) ? null : migrate(old, legacy, pub);
+        if (migrated != null) {
+          old = migrated;
+          db.delete(TABLE, COL_ID + "=?", new String[]{id});
+          found.remove(id);
+        }
+        TopicTime joined = merge(old, new TopicTime(pub.date, pub.time, rep.date, rep.time), false);
+        if (!joined.publishDate.isEmpty() || !joined.replyDate.isEmpty()) {
+          if (!joined.sameAs(found.get(k))) put(db, k, joined);
+          found.put(k, joined);
+          t.resolveSortTimes(joined.publishDate, joined.publishTime, joined.replyDate, joined.replyTime);
+        }
+      }
+      db.setTransactionSuccessful();
+    } finally {
+      db.endTransaction();
     }
   }
 
@@ -171,6 +265,11 @@ public final class TopicTimeCache {
     public final String replyDate;
     public final String replyTime;
 
+    boolean sameAs(TopicTime other) {
+      return other != null && publishDate.equals(other.publishDate) && publishTime.equals(other.publishTime)
+          && replyDate.equals(other.replyDate) && replyTime.equals(other.replyTime);
+    }
+
     TopicTime(String publishDate, String publishTime, String replyDate, String replyTime) {
       this.publishDate = publishDate;
       this.publishTime = publishTime;
@@ -179,47 +278,18 @@ public final class TopicTimeCache {
     }
   }
 
-  /** 读取某帖记录，没有返回 null */
-  public synchronized TopicTime get(String topicID) {
-    if (topicID == null || topicID.isEmpty()) return null;
-    SQLiteDatabase db = dbHelper.getReadableDatabase();
-    Cursor c = db.query(TABLE,
-        new String[] { COL_PUB_DATE, COL_PUB_TIME, COL_REPLY_DATE, COL_REPLY_TIME },
-        COL_ID + "=?", new String[] { topicID }, null, null, null);
-    if (c != null && c.moveToFirst()) {
-      TopicTime t = new TopicTime(
-          c.getString(c.getColumnIndexOrThrow(COL_PUB_DATE)),
-          c.getString(c.getColumnIndexOrThrow(COL_PUB_TIME)),
-          c.getString(c.getColumnIndexOrThrow(COL_REPLY_DATE)),
-          c.getString(c.getColumnIndexOrThrow(COL_REPLY_TIME)));
-      c.close();
-      return t;
-    }
-    if (c != null) c.close();
-    return null;
-  }
-
-  /** 当前缓存的记录数（便于调试/统计） */
   public synchronized int count() {
-    SQLiteDatabase db = dbHelper.getReadableDatabase();
-    Cursor c = db.rawQuery("SELECT COUNT(*) FROM " + TABLE, null);
-    int n = 0;
-    if (c != null && c.moveToFirst()) {
-      n = c.getInt(0);
-      c.close();
+    try (Cursor c = dbHelper.getReadableDatabase().rawQuery("SELECT COUNT(*) FROM " + TABLE, null)) {
+      return c.moveToFirst() ? c.getInt(0) : 0;
     }
-    return n;
   }
 
   /** 导出全部记录为 JSON 数组字符串 */
   public synchronized String exportJson() {
     SQLiteDatabase db = dbHelper.getReadableDatabase();
-    Cursor c = db.query(TABLE,
-        new String[] { COL_ID, COL_PUB_DATE, COL_PUB_TIME, COL_REPLY_DATE, COL_REPLY_TIME },
-        null, null, null, null, null);
     StringBuilder sb = new StringBuilder("[");
     boolean first = true;
-    if (c != null) {
+    try (Cursor c = db.query(TABLE, FIELDS, null, null, null, null, null)) {
       while (c.moveToNext()) {
         if (!first) sb.append(",");
         first = false;
@@ -231,7 +301,6 @@ public final class TopicTimeCache {
             .append(",\"rt\":").append(org.json.JSONObject.quote(nullToEmpty(c.getString(4))))
             .append("}");
       }
-      c.close();
     }
     sb.append("]");
     return sb.toString();
@@ -241,7 +310,7 @@ public final class TopicTimeCache {
     return s == null ? "" : s;
   }
 
-  /** 从 JSON 数组导入记录（覆盖同 id），返回导入条数 */
+  /** 从 JSON 数组导入记录（合并同 id，保留本机精确时刻），返回导入条数 */
   public synchronized int importJson(String json) {
     if (json == null || json.isEmpty()) return 0;
     int imported = 0;
@@ -254,13 +323,10 @@ public final class TopicTimeCache {
           org.json.JSONObject o = arr.getJSONObject(i);
           String id = o.optString("id", "");
           if (id.isEmpty()) continue;
-          ContentValues values = new ContentValues();
-          values.put(COL_ID, id);
-          values.put(COL_PUB_DATE, o.optString("pd", ""));
-          values.put(COL_PUB_TIME, o.optString("pt", ""));
-          values.put(COL_REPLY_DATE, o.optString("rd", ""));
-          values.put(COL_REPLY_TIME, o.optString("rt", ""));
-          db.insertWithOnConflict(TABLE, null, values, SQLiteDatabase.CONFLICT_REPLACE);
+          TopicTime local = read(db, java.util.Collections.singletonList(id)).get(id);
+          TopicTime incoming = new TopicTime(o.optString("pd", ""), o.optString("pt", ""),
+              o.optString("rd", ""), o.optString("rt", ""));
+          put(db, id, merge(local, incoming, true));
           imported++;
         }
         db.setTransactionSuccessful();
@@ -268,26 +334,20 @@ public final class TopicTimeCache {
         db.endTransaction();
       }
       Log.i(TAG, "importJson: " + imported + " records");
-    } catch (Throwable t) {
+    } catch (Exception t) {
       Log.w(TAG, "importJson failed: " + t.getMessage());
-      return 0;
+      throw new IllegalStateException("时间缓存导入失败", t);
     }
     return imported;
   }
 
-  /**
-   * 清理"无用"的时间缓存：最后回复早于 cutoffDate(yyyy-MM-dd) 的记录，
-   * 或缺少发帖时刻/回复时刻的记录（只有日期没有精确时刻，排序时帮不上忙）。
-   * 保留 = 7 天内有回复 且 发帖时刻+回复时刻都齐全。
-   * 返回删除条数。
-   */
+  /** 仅清理过期且没有精确发帖时刻的记录。 */
   public synchronized int cleanObsolete(String cutoffDate) {
     if (cutoffDate == null || cutoffDate.isEmpty()) return 0;
     try {
       SQLiteDatabase db = dbHelper.getWritableDatabase();
-      String where = "(" + COL_REPLY_DATE + " < ? OR " + COL_REPLY_DATE + " = '')"
-          + " OR " + COL_PUB_TIME + " = '' OR " + COL_REPLY_TIME + " = ''";
-      int deleted = db.delete(TABLE, where, new String[] { cutoffDate });
+      String where = COL_PUB_TIME + " = '' AND " + COL_REPLY_DATE + " < ? AND " + COL_PUB_DATE + " < ?";
+      int deleted = db.delete(TABLE, where, new String[] { cutoffDate, cutoffDate });
       Log.i(TAG, "cleanObsolete before " + cutoffDate + ": deleted " + deleted);
       return deleted;
     } catch (Throwable t) {

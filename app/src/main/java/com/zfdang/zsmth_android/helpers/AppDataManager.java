@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import com.zfdang.SMTHApplication;
+import com.zfdang.zsmth_android.FeedConfig;
+import com.zfdang.zsmth_android.models.Board;
 import com.zfdang.zsmth_android.Settings;
 
 import org.json.JSONArray;
@@ -53,7 +55,7 @@ public final class AppDataManager {
     root.put("version", FORMAT_VERSION);
     root.put("exportTime", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
 
-    // 1. 设置：ZSMTH_Config 的所有键值对
+    // 1. 可迁移的应用设置
     JSONObject settings = new JSONObject();
     // 记录每个键的原始类型，避免 org.json 把 Long(如时间戳)解析成 Integer 导致恢复后 getLong 崩溃
     JSONObject settingTypes = new JSONObject();
@@ -61,9 +63,7 @@ public final class AppDataManager {
     Map<String, ?> all = sp.getAll();
     for (Map.Entry<String, ?> e : all.entrySet()) {
       String key = e.getKey();
-      // 密码不备份(用户明确要求)；COMPOSE_POST_CACHE 是编辑草稿，也没必要备份
-      if ("password".equals(key) || "COMPOSE_POST_CACHE".equals(key)) continue;
-      Object v = e.getValue();
+      Object v = BackupSettings.value(key, e.getValue());
       if (v instanceof Boolean) { settings.put(key, (Boolean) v); settingTypes.put(key, "B"); }
       else if (v instanceof String) { settings.put(key, (String) v); settingTypes.put(key, "S"); }
       else if (v instanceof Integer) { settings.put(key, (Integer) v); settingTypes.put(key, "I"); }
@@ -74,6 +74,12 @@ public final class AppDataManager {
     }
     root.put("settings", settings);
     root.put("settingTypes", settingTypes);
+    JSONArray boards = new JSONArray();
+    for (Board board : FeedConfig.getInstance().getBoards()) {
+      boards.put(new JSONObject().put("eng", board.getBoardEngName())
+          .put("chs", board.getBoardChsName()).put("category", board.getCategoryName()));
+    }
+    root.put("feedBoards", boards);
 
     // 2. 黑名单：复用 BlockListManager 的 JSON
     String blockJson = BlockListManager.getInstance().exportJson();
@@ -114,43 +120,58 @@ public final class AppDataManager {
     }
     ImportInfo info = new ImportInfo();
 
-    // 1. 设置
-    JSONObject settings = root.optJSONObject("settings");
-    if (settings != null) {
-      JSONObject types = root.optJSONObject("settingTypes"); // 原始类型标记(B/S/I/L/F)
-      SharedPreferences sp = ctx.getSharedPreferences("ZSMTH_Config", Context.MODE_PRIVATE);
-      SharedPreferences.Editor ed = sp.edit();
+    // 先校验数据和字段类型，缓存事务成功后才提交配置。
+    SharedPreferences sp = ctx.getSharedPreferences("ZSMTH_Config", Context.MODE_PRIVATE);
+    SharedPreferences.Editor ed = sp.edit();
+    if (root.has("settings")) {
+      JSONObject settings = root.getJSONObject("settings");
+      boolean accountMatches = BackupSettings.canRestoreUsername(sp.getString("username", ""),
+          settings.optString("username", ""), !sp.getString("password", "").isEmpty());
       java.util.Iterator<String> keys = settings.keys();
       while (keys.hasNext()) {
         String key = keys.next();
-        Object v = settings.get(key);
-        String type = types != null ? types.optString(key, "") : "";
-        if ("L".equals(type)) ed.putLong(key, ((Number) v).longValue());       // 强制恢复为 Long
-        else if ("I".equals(type)) ed.putInt(key, ((Number) v).intValue());
-        else if ("F".equals(type)) ed.putFloat(key, ((Number) v).floatValue());
-        else if ("B".equals(type)) ed.putBoolean(key, (Boolean) v);
-        else if ("S".equals(type)) ed.putString(key, (String) v);
-        // 无类型标记(兼容)：按 JSON 解析出的类型推断
+        if (!accountMatches && ("username".equals(key) || "save_info".equals(key))) continue;
+        Object v = BackupSettings.value(key, settings.get(key));
+        if (v instanceof Integer) ed.putInt(key, (Integer) v);
         else if (v instanceof Boolean) ed.putBoolean(key, (Boolean) v);
         else if (v instanceof String) ed.putString(key, (String) v);
-        else if (v instanceof Number) ed.putLong(key, ((Number) v).longValue());
+        else continue;
         info.settingCount++;
       }
-      ed.apply();
     }
-
-    // 2. 黑名单
-    String blockJson = root.optString("blockList", "");
-    if (blockJson != null && blockJson.length() > 2) {
-      BlockListManager.getInstance().importJson(blockJson);
+    java.util.List<Board> boards = new java.util.ArrayList<>();
+    if (root.has("feedBoards")) {
+      JSONArray array = root.getJSONArray("feedBoards");
+      for (int i = 0; i < array.length(); i++) {
+        JSONObject row = array.getJSONObject(i);
+        Object eng = row.get("eng");
+        if (!(eng instanceof String) || ((String) eng).trim().isEmpty())
+          throw new IllegalArgumentException("信息流版面名无效");
+        Board board = new Board();
+        board.initAsBoard((String) eng, row.optString("chs", (String) eng), row.optString("category", ""), "");
+        boards.add(board);
+      }
+    }
+    String blockJson = root.optString("blockList", "").trim();
+    if (blockJson.length() > 2) {
+      if (blockJson.startsWith("[")) new JSONArray(blockJson);
+      else {
+        JSONObject block = new JSONObject(blockJson);
+        if (block.has("users")) block.getJSONArray("users");
+        if (block.has("keywords")) block.getJSONArray("keywords");
+        if (block.has("user_notes")) block.getJSONObject("user_notes");
+      }
+    }
+    if (root.has("topicTimes")) {
+      info.timeRecordCount = TopicTimeCache.getInstance().importJson(root.getJSONArray("topicTimes").toString());
+    }
+    if (blockJson.length() > 2) {
+      int[] changes = BlockListManager.getInstance().importJson(blockJson);
+      if (changes[0] < 0 || changes[1] < 0) throw new IllegalStateException("屏蔽列表导入失败");
       info.hasBlockList = true;
     }
-
-    // 3. 时间缓存库
-    JSONArray times = root.optJSONArray("topicTimes");
-    if (times != null) {
-      info.timeRecordCount = TopicTimeCache.getInstance().importJson(times.toString());
-    }
+    if (!ed.commit()) throw new IllegalStateException("应用设置保存失败");
+    if (root.has("feedBoards")) FeedConfig.getInstance().setBoards(boards);
 
     // 重新加载 Settings 内存缓存，让导入的设置立即生效
     Settings.getInstance().reload();
@@ -176,7 +197,7 @@ public final class AppDataManager {
     manifest.put("format", "rzsmth-backup");
     manifest.put("version", FORMAT_VERSION);
     manifest.put("exportTime", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
-    manifest.put("description", "应用设置(不含密码) + 本机黑名单 + 帖子时间缓存");
+    manifest.put("description", "应用设置(不含密码及登录状态) + 信息流版面 + 本机黑名单 + 帖子时间缓存");
     JSONObject contents = new JSONObject();
     contents.put("settings", info.settingCount);
     contents.put("blockList", info.hasBlockList);

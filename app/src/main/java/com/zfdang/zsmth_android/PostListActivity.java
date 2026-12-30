@@ -123,6 +123,11 @@ public class PostListActivity extends SMTHBaseActivity
   public int mCurrentPageNo = 1;
   /** 已加载页范围边界：向上prepend改first，向下append改last。
    *  双向加载不能只用mCurrentPageNo判断"还有没有上一页/下一页"，否则边界错位导致乱序/崩溃 */
+  private final PostListContent postList = new PostListContent();
+  private final ReadingRestore restore = new ReadingRestore();
+  private final io.reactivex.disposables.SerialDisposable pageRequest =
+      new io.reactivex.disposables.SerialDisposable();
+  private boolean pageInFlight;
   private int mFirstLoadedPage = 1;
   private int mLastLoadedPage = 1;
   private String mFilterUser = null;
@@ -214,6 +219,7 @@ public class PostListActivity extends SMTHBaseActivity
 
   @Override
   protected void onDestroy() {
+    pageRequest.dispose();
     super.onDestroy();
     SwipeBackHelper.onDestroy(this);
   }
@@ -282,7 +288,9 @@ public class PostListActivity extends SMTHBaseActivity
           }
           return;
         }
-        // reload current page
+        // 已回到开头，下拉应重读第一页，不能误用后台预加载的最后一页。
+        mCurrentPageNo = 1;
+        mRestoreDone = true;
         reloadPostListWithoutAlert();
       }
     });
@@ -290,11 +298,11 @@ public class PostListActivity extends SMTHBaseActivity
       @Override
       public void onLoadMore(RefreshLayout refreshLayout) {
         // 上拉加载更多与自动加载一样，采用追加模式
-        if (mLoadingMore) {
+        if (pageInFlight || mLoadingMore || mLoadingPrev) {
           mRefreshLayout.finishLoadMore(100);
           return;
         }
-        if (mTopic != null && mCurrentPageNo >= mTopic.getTotalPageNo()) {
+        if (mTopic != null && mLastLoadedPage >= mTopic.getTotalPageNo()) {
           mRefreshLayout.finishLoadMore(100);
           return;
         }
@@ -316,7 +324,7 @@ public class PostListActivity extends SMTHBaseActivity
     postAnimator.setChangeDuration(0);
     postAnimator.setSupportsChangeAnimations(false);
     mRecyclerView.setItemAnimator(postAnimator);
-    mAdapter = new PostRecyclerViewAdapter(PostListContent.POSTS, this);
+    mAdapter = new PostRecyclerViewAdapter(postList.POSTS, this);
     mRecyclerView.setAdapter(mAdapter);
 
     // 滚动到距末尾约 5 帖时，自动追加下一页（末页则不处理）
@@ -327,7 +335,7 @@ public class PostListActivity extends SMTHBaseActivity
         // 允许 dy==0：向上滚时 last 变小、remaining 变大，不会误触发。
         // 向上滚动到顶部：加载上一页并插到头部（与向下自动追加对称）
         if (dy < 0 && !mLoadingPrev && !mLoadingMore && mTopic != null
-            && mFirstLoadedPage > 1 && !PostListContent.POSTS.isEmpty()
+            && mFirstLoadedPage > 1 && !postList.POSTS.isEmpty()
             && mRefreshLayout != null && !mRefreshLayout.isRefreshing()) {
           int first = linearLayoutManager.findFirstVisibleItemPosition();
           // 距列表顶部不足5帖时提前预加载上一页(与向下"剩5帖追加"对称)，
@@ -336,11 +344,11 @@ public class PostListActivity extends SMTHBaseActivity
             loadPrevPagePrepend();
           }
         }
-        if (dy < 0 || mLoadingMore || mLoadingPrev || mTopic == null || PostListContent.POSTS.isEmpty()) {
+        if (dy < 0 || mLoadingMore || mLoadingPrev || mTopic == null || postList.POSTS.isEmpty()) {
           return;
         }
         // 用真实帖子数算剩余，不含末尾的「本贴结束」标记
-        int postCount = PostListContent.POSTS.size();
+        int postCount = postList.POSTS.size();
         int last = linearLayoutManager.findLastVisibleItemPosition();
         int remaining = postCount - 1 - last;
         if (remaining <= 5 && mLastLoadedPage < mTopic.getTotalPageNo()) {
@@ -389,7 +397,7 @@ public class PostListActivity extends SMTHBaseActivity
     // 翻页栏按底栏实测高度留边距（右侧快速导航箭头已移除）
     applyBottomNavSpacing();
 
-    if (mTopic == null || !mTopic.getTopicID().equals(topic.getTopicID()) || PostListContent.POSTS.size() == 0) {
+    if (mTopic == null || !mTopic.getTopicID().equals(topic.getTopicID()) || postList.POSTS.size() == 0) {
       // new topic, different topic, or no post loaded
       mTopic = topic;
       mFilterUser = null;
@@ -445,7 +453,7 @@ public class PostListActivity extends SMTHBaseActivity
   }
 
   public void reloadPostListWithoutAlert() {
-    PostListContent.clear();
+    postList.clear();
     mLoadingMore = false;
     mLoadingPrev = false;
     mLoadPrependMode = false;
@@ -459,13 +467,13 @@ public class PostListActivity extends SMTHBaseActivity
     }
     mRecyclerView.getAdapter().notifyDataSetChanged();
 
-    loadPostListByPages();
+    loadPostListByPages(mCurrentPageNo);
   }
 
   /** 向上加载上一页：插到列表头部，保持当前视线不掉到旧楼上 */
   private boolean loadPrevPagePrepend() {
-    if (mLoadingPrev || mLoadingMore || mTopic == null || mFirstLoadedPage <= 1
-        || PostListContent.POSTS.isEmpty()) {
+    if (pageInFlight || mLoadingPrev || mLoadingMore || mTopic == null || mFirstLoadedPage <= 1
+        || postList.POSTS.isEmpty()) {
       return false;
     }
     // 锚点不在发请求时记：网络往返期间用户还在滑，回来时原锚点已不是当前视线。
@@ -474,21 +482,17 @@ public class PostListActivity extends SMTHBaseActivity
     mPrevAnchorOffset = 0;
     mLoadingPrev = true;
     mLoadPrependMode = true;
-    mFirstLoadedPage -= 1;
-    mCurrentPageNo = mFirstLoadedPage; // 抓这一页(标题会随之变，但数据边界正确)
-    loadPostListByPages();
+    loadPostListByPages(mFirstLoadedPage - 1);
     return true;
   }
 
   /** 自动加载下一页：直接追加，不清空已有帖子 */
   private void loadNextPageAppend() {
-    if (mLoadingMore || mTopic == null || mLastLoadedPage >= mTopic.getTotalPageNo()) {
+    if (pageInFlight || mLoadingPrev || mLoadingMore || mTopic == null || mLastLoadedPage >= mTopic.getTotalPageNo()) {
       return;
     }
     mLoadingMore = true;
-    mLastLoadedPage += 1;
-    mCurrentPageNo = mLastLoadedPage; // 抓这一页
-    loadPostListByPages();
+    loadPostListByPages(mLastLoadedPage + 1);
   }
 
   public void reloadPostList() {
@@ -497,9 +501,10 @@ public class PostListActivity extends SMTHBaseActivity
     reloadPostListWithoutAlert();
   }
 
-  public void loadPostListByPages() {
+  private void loadPostListByPages(final int page) {
+    pageInFlight = true;
     final SMTHHelper helper = SMTHHelper.getInstance();
-    helper.wService.getPostListByPage(mTopic.getTopicURL(), mTopic.getTopicID(), mCurrentPageNo, mFilterUser)
+    helper.wService.getPostListByPage(mTopic.getTopicURL(), mTopic.getTopicID(), page, mFilterUser)
         .flatMap(new Function<ResponseBody, Observable<Post>>() {
           @Override
           public Observable<Post> apply(@NonNull ResponseBody responseBody) throws Exception {
@@ -513,6 +518,7 @@ public class PostListActivity extends SMTHBaseActivity
         .subscribe(new Observer<Post>() {
           @Override
           public void onSubscribe(@NonNull Disposable disposable) {
+            pageRequest.set(disposable);
 
           }
 
@@ -522,13 +528,14 @@ public class PostListActivity extends SMTHBaseActivity
             if (mLoadPrependMode) {
               // 向上加载：先收集到batch保持解析顺序，onComplete整批插头部(逐个add(0)会逆序)
               mPrependBatch.add(post);
-            } else if (PostListContent.addItem(post)) {
-              mRecyclerView.getAdapter().notifyItemInserted(PostListContent.POSTS.size() - 1);
+            } else if (postList.addItem(post)) {
+              mRecyclerView.getAdapter().notifyItemInserted(postList.POSTS.size() - 1);
             }
           }
 
           @Override
           public void onError(@NonNull Throwable e) {
+            pageInFlight = false;
             mLoadingMore = false;
             mLoadingPrev = false;
             mLoadPrependMode = false;
@@ -547,14 +554,19 @@ public class PostListActivity extends SMTHBaseActivity
 
           @Override
           public void onComplete() {
+            pageInFlight = false;
+            // 仅成功后提交边界，失败时重试同一页。
+            mCurrentPageNo = page;
+            if (mLoadPrependMode) mFirstLoadedPage = page;
+            if (mLoadingMore) mLastLoadedPage = page;
             mLoadingMore = false;
             if (mLoadPrependMode) {
               mLoadingPrev = false;
               mLoadPrependMode = false;
               // 插入前一刻才取锚点：发请求时记的锚点在网络往返期间已经不是当前视线了
               int anchorIndex = linearLayoutManager.findFirstVisibleItemPosition();
-              if (anchorIndex >= 0 && anchorIndex < PostListContent.POSTS.size()) {
-                mPrevAnchorPostID = PostListContent.POSTS.get(anchorIndex).getPostID();
+              if (anchorIndex >= 0 && anchorIndex < postList.POSTS.size()) {
+                mPrevAnchorPostID = postList.POSTS.get(anchorIndex).getPostID();
                 View anchorView = linearLayoutManager.findViewByPosition(anchorIndex);
                 mPrevAnchorOffset = anchorView != null ? anchorView.getTop() : 0;
               } else {
@@ -562,15 +574,15 @@ public class PostListActivity extends SMTHBaseActivity
                 mPrevAnchorOffset = 0;
               }
               // 整页按原序插头部，一次通知范围插入
-              int inserted = PostListContent.addAllAtFront(mPrependBatch);
+              int inserted = postList.addAllAtFront(mPrependBatch);
               if (inserted > 0) {
                 mRecyclerView.getAdapter().notifyItemRangeInserted(0, inserted);
               }
               mPrependBatch.clear();
               // 按插入前的像素偏移还原锚点，屏幕内容一个像素都不动
               if (mPrevAnchorPostID != null) {
-                for (int i = 0; i < PostListContent.POSTS.size(); i++) {
-                  if (mPrevAnchorPostID.equals(PostListContent.POSTS.get(i).getPostID())) {
+                for (int i = 0; i < postList.POSTS.size(); i++) {
+                  if (mPrevAnchorPostID.equals(postList.POSTS.get(i).getPostID())) {
                     linearLayoutManager.scrollToPositionWithOffset(i, mPrevAnchorOffset);
                     break;
                   }
@@ -580,7 +592,7 @@ public class PostListActivity extends SMTHBaseActivity
               mPrevAnchorOffset = 0;
             }
             // 恢复时若记录的页码已超出实际页数导致本页为空，回退到第 1 页重新加载
-            if (mRestoreFloor > 0 && !mRestoreDone && PostListContent.POSTS.isEmpty() && mFirstLoadedPage > 1) {
+            if (mRestoreFloor > 0 && !mRestoreDone && postList.POSTS.isEmpty() && mFirstLoadedPage > 1) {
               mCurrentPageNo = 1;
               mRestoreFloor = 0; // 放弃恢复，正常从头加载
               reloadPostListWithoutAlert();
@@ -591,11 +603,11 @@ public class PostListActivity extends SMTHBaseActivity
 
             // 已加载到最后一页 → 列表末尾显示「本贴结束」
             if (mAdapter != null) {
-              mAdapter.setShowEndMarker(mCurrentPageNo >= mTopic.getTotalPageNo());
+              mAdapter.setShowEndMarker(mLastLoadedPage >= mTopic.getTotalPageNo());
             }
 
             // 阅读进度恢复：目标页加载完成后滚动到上次离开的楼层
-            if (mRestoreFloor > 0 && !mRestoreDone && !PostListContent.POSTS.isEmpty()) {
+            if (mRestoreFloor > 0 && !mRestoreDone && !postList.POSTS.isEmpty()) {
               int targetIndex = findFloorIndex(mRestoreFloor);
               if (targetIndex >= 0) {
                 linearLayoutManager.scrollToPositionWithOffset(targetIndex, 0);
@@ -604,16 +616,18 @@ public class PostListActivity extends SMTHBaseActivity
                 // 楼层不在本页：优先按 floor 算出它真正所在的页(每页10楼)。
                 // 兼容旧版本存错的 page(如 floor=2 却存了 page=2)，直接跳到正确页重载。
                 int correctPage = (mRestoreFloor + 9) / 10;
-                if (correctPage != mCurrentPageNo && correctPage >= 1) {
+                ReadingRestore.Action action = restore.missing(
+                    mCurrentPageNo, mLastLoadedPage, mTopic.getTotalPageNo(), correctPage);
+                if (action == ReadingRestore.Action.CORRECT) {
                   mCurrentPageNo = correctPage;
                   reloadPostListWithoutAlert();
-                  return; // 重载后 onComplete 会再走一次恢复逻辑
-                } else if (mLastLoadedPage < mTopic.getTotalPageNo()) {
-                  // 页对了但仍找不到(黑名单过滤等)，继续追加下一页再找
-                  loadNextPageAppend();
-                } else {
-                  mRestoreDone = true; // 找不到就放弃，保持当前位置
+                  return;
                 }
+                if (action == ReadingRestore.Action.APPEND) {
+                  loadNextPageAppend();
+                  return;
+                }
+                mRestoreDone = true;
               }
             }
 
@@ -701,7 +715,7 @@ public class PostListActivity extends SMTHBaseActivity
   }
 
   public void goToNextPage() {
-    if (mTopic != null && mCurrentPageNo >= mTopic.getTotalPageNo()) {
+    if (mTopic != null && mLastLoadedPage >= mTopic.getTotalPageNo()) {
       Toast.makeText(PostListActivity.this, "已在末页！", Toast.LENGTH_SHORT).show();
       clearLoadingHints();
     } else {
@@ -783,10 +797,10 @@ public class PostListActivity extends SMTHBaseActivity
    * 图片短按不拦截事件，交给楼层手势层做翻页。
    */
   @Override public boolean onImageLongClicked(final int position, final int imageIndex) {
-    if (position == RecyclerView.NO_POSITION || position >= PostListContent.POSTS.size()) {
+    if (position == RecyclerView.NO_POSITION || position >= postList.POSTS.size()) {
       return false;
     }
-    final Post post = PostListContent.POSTS.get(position);
+    final Post post = postList.POSTS.get(position);
     // 与长按帖子菜单统一为底部样式：同样的行布局、图标、圆角描边背景、底部 48dp 留白
     PostActionAlertDialogItem[] menuItems = new PostActionAlertDialogItem[] {
         new PostActionAlertDialogItem("查看大图", R.drawable.ic_view_large_black_24dp, 0),
@@ -830,10 +844,10 @@ public class PostListActivity extends SMTHBaseActivity
   }
 
   public boolean onItemLongClicked(final int position, View v) {
-    if (position == RecyclerView.NO_POSITION || position >= PostListContent.POSTS.size())
+    if (position == RecyclerView.NO_POSITION || position >= postList.POSTS.size())
       return false;
     // Log.d(TAG, String.format("Post by %s is long clicked",
-    // PostListContent.POSTS.get(position).getAuthor()));
+    // postList.POSTS.get(position).getAuthor()));
     List<PostActionAlertDialogItem> menuItemsArray = new ArrayList<PostActionAlertDialogItem>();
     // 其余项保持原相对顺序；底部四项从下往上=回复/like/黑名单/复制(见下方注释)
     menuItemsArray.add(new PostActionAlertDialogItem(
@@ -1094,12 +1108,12 @@ public class PostListActivity extends SMTHBaseActivity
   }
 
   private void onPostPopupMenuItem(int position, int action) {
-    if (position >= PostListContent.POSTS.size()) {
+    if (position < 0 || position >= postList.POSTS.size()) {
       Log.e(TAG, "onPostPopupMenuItem: " + "Invalid Post index" + position);
       return;
     }
 
-    Post post = PostListContent.POSTS.get(position);
+    Post post = postList.POSTS.get(position);
     if (action == ACT_REPLY_POST) {
       startReplyToPost(post);
     } else if (action == ACT_LIKE) {
@@ -1252,8 +1266,8 @@ public class PostListActivity extends SMTHBaseActivity
    * 用 Post.position("第N楼")精确匹配，避免黑名单过滤导致列表 index 与楼层号错位。
    */
   private int findFloorIndex(int floor) {
-    for (int i = 0; i < PostListContent.POSTS.size(); i++) {
-      Post p = PostListContent.POSTS.get(i);
+    for (int i = 0; i < postList.POSTS.size(); i++) {
+      Post p = postList.POSTS.get(i);
       if (p != null && ReadProgressManager.firstNumber(p.getPosition()) == floor) {
         return i;
       }
@@ -1265,8 +1279,8 @@ public class PostListActivity extends SMTHBaseActivity
   private int currentVisibleFloor() {
     if (linearLayoutManager == null) return 0;
     int first = linearLayoutManager.findFirstVisibleItemPosition();
-    if (first < 0 || first >= PostListContent.POSTS.size()) return 0;
-    return ReadProgressManager.firstNumber(PostListContent.POSTS.get(first).getPosition());
+    if (first < 0 || first >= postList.POSTS.size()) return 0;
+    return ReadProgressManager.firstNumber(postList.POSTS.get(first).getPosition());
   }
 
   /**
@@ -1288,7 +1302,9 @@ public class PostListActivity extends SMTHBaseActivity
   private void saveReadingProgress() {
     if (mTopic == null || mCurrentPageNo <= 0) return;
     int floor = currentVisibleFloor();
-    if (floor <= 0) floor = 1; // 停在楼主层或取不到时按第1楼记，保证退出也算看过
+    if (postList.POSTS.isEmpty() || (mRestoreFloor > 0 && !mRestoreDone)
+        || linearLayoutManager == null || linearLayoutManager.findFirstVisibleItemPosition() < 0) return;
+    if (floor <= 0) floor = 1;
     int replyCount = ReadProgressManager.replyCountOf(mTopic);
     // page 必须按楼层号推导（每页10楼），不能用 mCurrentPageNo：
     // 自动加载下一页后 mCurrentPageNo 会+1，但用户可能还在看上一页的楼层，

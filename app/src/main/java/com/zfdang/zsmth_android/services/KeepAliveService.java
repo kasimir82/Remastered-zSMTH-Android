@@ -66,14 +66,8 @@ public final class KeepAliveService {
             } catch (IOException error) {
                 int failures = state.getInt("failures", 0) + 1;
                 state.edit().putInt("failures", failures).commit();
-                if (failures > 3) {
-                    KeepAliveService.stop(context);
-                    if (SMTHApplication.mUserStatusReceiver != null) {
-                        SMTHApplication.mUserStatusReceiver.onServiceFailed();
-                    }
-                    return Result.success();
-                }
-                nextDelay = RETRY_SECONDS;
+                // 短暂断网不能用来判断注销。连续失败时降低重试频率。
+                nextDelay = failures > 3 ? INTERVAL_SECONDS : RETRY_SECONDS;
             }
             if (!isStopped() && state.getBoolean("enabled", false)) {
                 enqueue(context, nextDelay, ExistingWorkPolicy.APPEND_OR_REPLACE);

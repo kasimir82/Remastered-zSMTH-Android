@@ -1,0 +1,6 @@
+<resources>
+  <!-- Android 15 保留原有工具栏和系统栏布局。 -->
+  <style name="AppTheme" parent="RzBaseTheme">
+    <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+  </style>
+</resources>

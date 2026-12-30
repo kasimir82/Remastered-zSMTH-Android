@@ -29,9 +29,9 @@ public class Topic implements Parcelable {
   private String replier;
   private String replyDate;
 
-  // 发表时间排序键的缓存补齐结果（每个 Topic 只查一次库，排序比较会调用多次）
-  private boolean publishKeyCacheResolved = false;
-  private long publishKeyFromCache = 0;
+  // 解析版面时批量补全，排序比较不访问数据库。
+  private long publishKeyFromCache;
+  private long replyKeyFromCache;
 
   // 是否是置顶的主题
   public boolean isSticky;
@@ -148,6 +148,7 @@ public class Topic implements Parcelable {
 
   public void setPublishDate(String publishDate) {
     this.publishDate = publishDate;
+    publishKeyFromCache = 0;
   }
 
   private static final java.util.regex.Pattern DATE_FULL =
@@ -199,7 +200,7 @@ public class Topic implements Parcelable {
 
     java.util.regex.Matcher shortDateTime = DATE_TIME_SHORT.matcher(date);
     if (shortDateTime.find()) {
-      int year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+      int year = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).get(java.util.Calendar.YEAR);
       return (year * 10000L + Long.parseLong(shortDateTime.group(1)) * 100L
           + Long.parseLong(shortDateTime.group(2))) * SORT_KEY_SCALE
           + secondsOf(shortDateTime, 3, 4, 5);
@@ -220,7 +221,7 @@ public class Topic implements Parcelable {
 
     java.util.regex.Matcher shortDate = DATE_SHORT.matcher(date);
     if (shortDate.find()) {
-      int year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR);
+      int year = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai")).get(java.util.Calendar.YEAR);
       return (year * 10000L + Long.parseLong(shortDate.group(1)) * 100L
           + Long.parseLong(shortDate.group(2))) * SORT_KEY_SCALE;
     }
@@ -233,55 +234,19 @@ public class Topic implements Parcelable {
     return parseSortKey(publishDate, 0L);
   }
 
-  /**
-   * 「按发表时间排序」用的排序键（会查本地时间缓存）。
-   * 仅当发帖时间不是当天（服务端只给了 yyyy-MM-dd 日期、没有时刻）时，
-   * 用 topicID 去缓存查精确发帖日期+时间，查到就按完整时间算 key；
-   * 查不到或本来就是当天的时刻，一律走老方法不变。
-   * 每个 Topic 只解析/查库一次，结果缓存起来（排序比较会反复调用）。
-   */
-  public long getPublishSortKeyCached() {
-    if (publishKeyCacheResolved) {
-      return publishKeyFromCache != 0 ? publishKeyFromCache : getPublishSortKey();
-    }
-    publishKeyCacheResolved = true;
-    publishKeyFromCache = 0;
+  /** 保留原始显示字段，排序使用补全后的绝对日期和时刻。 */
+  public void resolveSortTimes(String pd, String pt, String rd, String rt) {
+    publishKeyFromCache = pd.isEmpty() ? 0 : parseSortKey(pd + " " + pt, 0);
+    replyKeyFromCache = rd.isEmpty() ? 0 : parseSortKey(rd + " " + rt, 0);
+  }
 
-    com.zfdang.zsmth_android.helpers.TopicTimeCache.DateTime dt =
-        com.zfdang.zsmth_android.helpers.TopicTimeCache.parseDateTime(publishDate);
-    // 服务端时间格式：
-    //  - 纯日期(yyyy-MM-dd)：非当天，dt.time为空
-    //  - 纯时刻(HH:mm:ss)：服务端认为"今天"，但跨零点后这些其实是昨天/更早的帖子
-    // 两种情况都要查本地缓存——缓存里存的是"抓取当天补全的真实日期+时刻"。
-    // 之前只查纯日期，导致跨零点后纯时刻帖子用SORT_KEY_TODAY(99999999)哨兵值排到最前。
-    // 注意：服务端时间尾部可能带 U+2003(EM SPACE)等Unicode空格，Java的trim()去不掉，
-    // 必须用replaceAll去掉所有Unicode分隔符后才能正确matches。
-    String rawForCheck = publishDate == null ? "" : publishDate.replaceAll("\\p{Z}", "");
-    boolean isTimeOnly = TIME_ONLY.matcher(rawForCheck).matches();
-    boolean needCacheLookup = (!dt.date.isEmpty() && dt.time.isEmpty()) || isTimeOnly;
-    if (needCacheLookup && topicID != null && !topicID.isEmpty()) {
-      com.zfdang.zsmth_android.helpers.TopicTimeCache.TopicTime cached =
-          com.zfdang.zsmth_android.helpers.TopicTimeCache.getInstance().get(topicID);
-      if (cached != null && cached.publishDate != null && !cached.publishDate.isEmpty()
-          && cached.publishTime != null && !cached.publishTime.isEmpty()) {
-        // 查到精确发帖日期+时间：拼成 "yyyy-MM-dd HH:mm:ss" 走完整解析
-        publishKeyFromCache = parseSortKey(cached.publishDate + " " + cached.publishTime, 0L);
-      }
-    }
+  public long getPublishSortKeyCached() {
     return publishKeyFromCache != 0 ? publishKeyFromCache : getPublishSortKey();
   }
 
-  /**
-   * 该帖的时间是否属于「今天」——用于全局排序时判断是否可以提前停止加载。
-   * byReply=true 看回复时间，false 看发帖时间。
-   * 纯时刻(如 00:27)与「今天」开头的字符串都会被 parseSortKey 映射到 SORT_KEY_TODAY。
-   */
-  /**
-   * 帖子的对应时间是否落在最近 days 天内（今天=第0天，昨天=第1天）。
-   * 用于智能预读：连续遇到超出范围的时间即可停止加载。
-   */
+  /** 版面全局排序使用北京时间的自然日。 */
   public boolean isWithinLastDays(int days, boolean byReply) {
-    long key = byReply ? getReplySortKey() : getPublishSortKey();
+    long key = byReply ? getReplySortKey() : getPublishSortKeyCached();
     long day = key / SORT_KEY_SCALE;
     // 纯时刻或「今天」映射到 SORT_KEY_TODAY
     if (day >= SORT_KEY_TODAY) return true;
@@ -294,48 +259,21 @@ public class Topic implements Parcelable {
     if (year < 2000 || month < 1 || month > 12 || dom < 1 || dom > 31) {
       return true; // 解析异常，保守当作在范围内
     }
-    java.util.Calendar post = java.util.Calendar.getInstance();
+    java.util.Calendar post = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
     post.clear();
     post.set(year, month - 1, dom);
-    java.util.Calendar today = java.util.Calendar.getInstance();
-    today.clear();
-    today.set(today.get(java.util.Calendar.YEAR), today.get(java.util.Calendar.MONTH),
-        today.get(java.util.Calendar.DAY_OF_MONTH));
+    java.util.Calendar today = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+    today.set(java.util.Calendar.HOUR_OF_DAY, 0);
+    today.set(java.util.Calendar.MINUTE, 0);
+    today.set(java.util.Calendar.SECOND, 0);
+    today.set(java.util.Calendar.MILLISECOND, 0);
     long diffDays = (today.getTimeInMillis() - post.getTimeInMillis()) / (24L * 60 * 60 * 1000);
     return diffDays >= 0 && diffDays < days;
   }
 
-  /**
-   * 「按最后回复排序」用的排序键，拿不到回复时间时退回发布时间。
-   *
-   * 水木列表里回复时间常只给纯时刻(如 21:38:58)，省略日期。此时若直接当成"今天"，
-   * 17 号的 01:02 会因为时刻数值大于 18 号的 00:01 而排到前面（只比了时分秒）。
-   * 纯时刻回复与发帖在同一行，省略日期意味着和发帖同一天，所以用发帖日期拼上回复时刻，
-   * 让排序键带上正确的年月日。
-   */
+  /** 老帖也可能在今天收到回复，纯时刻不能套用发帖日期。 */
   public long getReplySortKey() {
-    String reply = replyDate == null ? "" : replyDate.trim();
-    java.util.regex.Matcher timeOnly = TIME_ONLY.matcher(reply);
-    if (timeOnly.matches()) {
-      String publishDay = extractFullDate(publishDate);
-      if (publishDay != null) {
-        // 拼成 "yyyy-MM-dd HH:mm:ss" 再走完整解析
-        return parseSortKey(publishDay + " " + reply, getPublishSortKey());
-      }
-    }
-    return parseSortKey(replyDate, getPublishSortKey());
-  }
-
-  /** 从字符串里提取 yyyy-MM-dd；没有完整年月日则返回 null */
-  private static String extractFullDate(String raw) {
-    if (raw == null) {
-      return null;
-    }
-    java.util.regex.Matcher m = DATE_FULL.matcher(raw);
-    if (m.find()) {
-      return m.group(1) + "-" + m.group(2) + "-" + m.group(3);
-    }
-    return null;
+    return replyKeyFromCache != 0 ? replyKeyFromCache : parseSortKey(replyDate, getPublishSortKeyCached());
   }
 
   public String getReplier() {
@@ -352,6 +290,7 @@ public class Topic implements Parcelable {
 
   public void setReplyDate(String replyDate) {
     this.replyDate = replyDate;
+    replyKeyFromCache = 0;
   }
 
   public boolean hasAttach() {

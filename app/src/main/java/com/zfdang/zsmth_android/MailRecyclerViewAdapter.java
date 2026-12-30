@@ -41,6 +41,7 @@ public class MailRecyclerViewAdapter extends RecyclerView.Adapter<MailRecyclerVi
     }
 
     if (mail.isCategory) {
+      holder.mView.setOnClickListener(null);
       holder.mPage.setVisibility(View.VISIBLE);
       holder.mAuthorLabel.setVisibility(View.GONE);
       holder.mAuthor.setVisibility(View.GONE);
@@ -61,10 +62,11 @@ public class MailRecyclerViewAdapter extends RecyclerView.Adapter<MailRecyclerVi
 
       holder.mView.setOnClickListener(new View.OnClickListener() {
         @Override public void onClick(View v) {
-          if (null != mListener) {
+          int position = holder.getAdapterPosition();
+          if (position != RecyclerView.NO_POSITION && mListener != null) {
             // Notify the active callbacks interface (the activity, if the
             // fragment is attached to one) that an item has been selected.
-            mListener.onMailInteraction(holder.mItem, holder.getPosition());
+            mListener.onMailInteraction(holder.mItem, position);
           }
         }
       });

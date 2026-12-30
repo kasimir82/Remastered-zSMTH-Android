@@ -78,21 +78,23 @@ public class ImageRecyclerViewAdapter extends RecyclerView.Adapter<ImageRecycler
         holder.mView.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                int index = holder.getAdapterPosition();
+                if (index == RecyclerView.NO_POSITION) return;
                 // Log.d(TAG, "onClick: " + holder.mItem.toString());
                 if(!holder.mItem.isCamera()) {
-                    if(!ImageListContent.isImageSelected(imageItem.path)) {
+                    if(!ImageListContent.isImageSelected(holder.mItem.path)) {
                         // just select one new image, make sure total number is ok
                         if(ImageListContent.SELECTED_IMAGES.size() < SelectorSettings.mMaxImageNumber) {
-                            ImageListContent.toggleImageSelected(imageItem.path);
-                            notifyItemChanged(position);
+                            ImageListContent.toggleImageSelected(holder.mItem.path);
+                            notifyItemChanged(index);
                         } else {
                             // set flag
                             ImageListContent.bReachMaxNumber = true;
                         }
                     } else {
                         // deselect
-                        ImageListContent.toggleImageSelected(imageItem.path);
-                        notifyItemChanged(position);
+                        ImageListContent.toggleImageSelected(holder.mItem.path);
+                        notifyItemChanged(index);
                     }
                 } else {
                     // do nothing here, listener will launch camera to capture image

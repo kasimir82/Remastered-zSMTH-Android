@@ -29,12 +29,12 @@ public class TopicListContent {
     HOT_TOPICS.clear();
   }
 
-  public static final List<Topic> BOARD_TOPICS = new ArrayList<Topic>();
+  public final List<Topic> BOARD_TOPICS = new ArrayList<Topic>();
 
   /** @return true 表示已加入列表; false 表示命中屏蔽规则被丢弃 */
-  public static boolean addBoardTopic(Topic item, String boardName) {
+  public boolean addBoardTopic(Topic item, String boardName) {
     if (item == null) return false;
-    if (isTopicBlocked(item, boardName)) {
+    if (!item.isCategory && isTopicBlocked(item, boardName)) {
       return false;
     }
     // 必须把版面名写入topic：replySpannable按(boardEngName,topicID)查阅读进度快照，
@@ -47,7 +47,7 @@ public class TopicListContent {
     return true;
   }
 
-  public static void clearBoardTopics() {
+  public void clearBoardTopics() {
     BOARD_TOPICS.clear();
   }
 

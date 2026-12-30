@@ -645,6 +645,18 @@ public class Settings {
     }
   }
 
+  private int getIntSafe(String key, int fallback) {
+    try {
+      return mPreference.getInt(key, fallback);
+    } catch (ClassCastException error) {
+      Object stored = mPreference.getAll().get(key);
+      long n = stored instanceof Number ? ((Number) stored).longValue() : -1;
+      int corrected = n >= 0 && n <= Integer.MAX_VALUE ? (int) n : fallback;
+      mPreference.edit().putInt(key, corrected).apply();
+      return corrected;
+    }
+  }
+
   private void initSettings() {
     // this
     mPreference = SMTHApplication.getAppContext().getSharedPreferences(Preference_Name, Activity.MODE_PRIVATE);
@@ -694,7 +706,7 @@ public class Settings {
 
     bNightMode = mPreference.getBoolean(NIGHT_MODE, true);
 
-    iLastVersion = mPreference.getInt(LAST_LAUNCH_VERSION, 0);
+    iLastVersion = getIntSafe(LAST_LAUNCH_VERSION, 0);
 
     bNotificationMail = mPreference.getBoolean(NOTIFICATION_MAIL, true);
     bNotificationAt = mPreference.getBoolean(NOTIFICATION_AT, true);
@@ -705,10 +717,10 @@ public class Settings {
 
     bVolumeKeyScroll = mPreference.getBoolean(VOLUME_KEY_SCROLL, true);
     bPageTurnVibrate = mPreference.getBoolean(PAGE_TURN_VIBRATE, true);
-    iPageTurnVibrateMs = mPreference.getInt(PAGE_TURN_VIBRATE_MS, 20);
-    iFontIndex = mPreference.getInt(ZSMTH_FONT_INDEX, 1);
-    iTopicSortMode = mPreference.getInt(TOPIC_SORT_MODE, SORT_BY_LAST_REPLY);
-    iFeedSortMode = mPreference.getInt(FEED_SORT_MODE, SORT_BY_PUBLISH_TIME);
+    iPageTurnVibrateMs = getIntSafe(PAGE_TURN_VIBRATE_MS, 20);
+    iFontIndex = getIntSafe(ZSMTH_FONT_INDEX, 1);
+    iTopicSortMode = getIntSafe(TOPIC_SORT_MODE, SORT_BY_LAST_REPLY);
+    iFeedSortMode = getIntSafe(FEED_SORT_MODE, SORT_BY_PUBLISH_TIME);
 
     mPostCache = mPreference.getString(COMPOSE_POST_CACHE, "");
   }

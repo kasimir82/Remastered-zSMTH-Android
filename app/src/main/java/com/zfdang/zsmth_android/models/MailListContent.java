@@ -5,29 +5,15 @@ import java.util.List;
 
 public class MailListContent {
 
-  public static int totalPages = 1;
-  public static int totalMails = 0;
-  public static int MailNumberPerPage = 20;
+  public int totalPages = 1;
+  public final List<Mail> MAILS = new ArrayList<>();
 
-  public static void setTotalMails(int totalMails) {
-    MailListContent.totalMails = totalMails;
-
-    if (MailListContent.totalMails % MailNumberPerPage == 0) {
-      totalPages = MailListContent.totalMails / MailNumberPerPage;
-    } else {
-      totalPages = MailListContent.totalMails / MailNumberPerPage + 1;
-    }
+  public void setTotalMails(int total) {
+    totalPages = total <= 0 ? 1 : (total - 1) / 20 + 1;
   }
 
-  public static final List<Mail> MAILS = new ArrayList<Mail>();
-
-  public static void clear() {
+  public void clear() {
     MAILS.clear();
-    totalMails = 0;
     totalPages = 1;
-  }
-
-  public static void addItem(Mail item) {
-    MAILS.add(item);
   }
 }

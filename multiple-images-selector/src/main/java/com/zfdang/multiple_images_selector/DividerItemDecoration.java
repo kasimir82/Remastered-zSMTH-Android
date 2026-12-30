@@ -21,18 +21,18 @@ public class DividerItemDecoration extends RecyclerView.ItemDecoration {
 
     private int mOrientation;
 
-    public final int[] ATTRS = {android.R.attr.listDivider};
     private Drawable mDivider;
     private int mHeight;
     private int mWidth;
 
     public DividerItemDecoration(Context context, int orientation, int dividerDrawableRes) {
         if(dividerDrawableRes == 0){
-            final TypedArray a = context.obtainStyledAttributes(ATTRS);
+            final TypedArray a = context.obtainStyledAttributes(new int[] {android.R.attr.listDivider});
             mDivider = a.getDrawable(0);
             a.recycle();
-            mHeight = mDivider.getIntrinsicHeight();
-            mWidth = mDivider.getIntrinsicWidth();
+            if (mDivider == null) mDivider = new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT);
+            mHeight = Math.max(0, mDivider.getIntrinsicHeight());
+            mWidth = Math.max(0, mDivider.getIntrinsicWidth());
         } else {
             mDivider = context.getResources().getDrawable(dividerDrawableRes);
             mHeight = DIVIDER_HEIGHT;

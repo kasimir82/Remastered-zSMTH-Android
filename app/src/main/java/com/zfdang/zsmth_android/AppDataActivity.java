@@ -34,7 +34,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** App 数据管理：导出/导入(设置+黑名单+时间缓存)、清理1个月前的时间缓存 */
+/** App 数据管理：导出/导入(设置+黑名单+时间缓存)、清理过期且没有发帖时刻的缓存 */
 public class AppDataActivity extends SMTHBaseActivity {
   private static final String TAG = "AppDataActivity";
   private static final int REQ_IMPORT = 1002;
@@ -227,14 +227,16 @@ public class AppDataActivity extends SMTHBaseActivity {
 
   private void cleanOld() {
     // 计算7天前的日期作为分界线
-    java.util.Calendar cal = java.util.Calendar.getInstance();
+    java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
     cal.add(java.util.Calendar.DAY_OF_MONTH, -7);
-    String cutoff = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.getTime());
+    SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+    fmt.setTimeZone(cal.getTimeZone());
+    String cutoff = fmt.format(cal.getTime());
     final String finalCutoff = cutoff;
     new Thread(() -> {
       int deleted = TopicTimeCache.getInstance().cleanObsolete(finalCutoff);
       mainHandler.post(() -> {
-        Toast.makeText(this, "已清除 " + deleted + " 条缓存（7天前无回复或时刻不全）",
+        Toast.makeText(this, "已清除 " + deleted + " 条缓存（超过7天且无精确发帖时刻）",
             Toast.LENGTH_LONG).show();
         refreshStats();
       });

@@ -38,7 +38,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="导出为ZIP到 Download 目录，包含：应用设置(不含密码)、当前用户名、设备签名、本机黑名单、帖子时间缓存。zip内有manifest.json说明内容；恢复时手动选择该zip。"
+                android:text="备份 ZIP 会保存到 Download 目录，包含应用设置、当前用户名、设备签名、信息流版面、本机黑名单和帖子时间缓存。密码、草稿和登录状态不会导出。恢复时会覆盖包内包含的设置和版面，合并黑名单与时间缓存。"
                 android:textSize="13sp"
                 android:lineSpacingExtra="3dp"
                 android:paddingTop="12dp"

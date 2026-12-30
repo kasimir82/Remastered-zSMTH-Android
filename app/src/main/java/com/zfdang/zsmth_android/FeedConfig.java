@@ -43,7 +43,7 @@ public class FeedConfig {
     return true;
   }
 
-  public void setEnabled(boolean enabled) {
+  public synchronized void setEnabled(boolean enabled) {
     if (this.mEnabled == enabled) {
       return;
     }
@@ -52,15 +52,15 @@ public class FeedConfig {
   }
 
   /** 返回副本，避免调用方直接改到内部列表 */
-  public List<Board> getBoards() {
+  public synchronized List<Board> getBoards() {
     return new ArrayList<>(mBoards);
   }
 
-  public int getBoardCount() {
+  public synchronized int getBoardCount() {
     return mBoards.size();
   }
 
-  public boolean contains(String boardEngName) {
+  public synchronized boolean contains(String boardEngName) {
     if (boardEngName == null) {
       return false;
     }
@@ -72,7 +72,7 @@ public class FeedConfig {
     return false;
   }
 
-  public void addBoard(Board board) {
+  public synchronized void addBoard(Board board) {
     if (board == null || board.getBoardEngName() == null || contains(board.getBoardEngName())) {
       return;
     }
@@ -82,7 +82,7 @@ public class FeedConfig {
     save();
   }
 
-  public void removeBoard(String boardEngName) {
+  public synchronized void removeBoard(String boardEngName) {
     if (boardEngName == null) {
       return;
     }
@@ -94,7 +94,7 @@ public class FeedConfig {
     save();
   }
 
-  public void setBoards(List<Board> boards) {
+  public synchronized void setBoards(List<Board> boards) {
     mBoards.clear();
     if (boards != null) {
       for (Board board : boards) {
@@ -108,7 +108,7 @@ public class FeedConfig {
     save();
   }
 
-  public void clearBoards() {
+  public synchronized void clearBoards() {
     mBoards.clear();
     save();
   }
@@ -130,7 +130,7 @@ public class FeedConfig {
             continue;
           }
           String eng = object.optString("eng", "");
-          if (eng.length() == 0) {
+          if (eng.length() == 0 || contains(eng)) {
             continue;
           }
           Board board = new Board();

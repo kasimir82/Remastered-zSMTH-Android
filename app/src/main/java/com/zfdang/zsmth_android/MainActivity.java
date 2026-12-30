@@ -56,7 +56,6 @@ import com.zfdang.zsmth_android.listeners.OnTopicFragmentInteractionListener;
 import com.zfdang.zsmth_android.listeners.OnVolumeUpDownListener;
 import com.zfdang.zsmth_android.models.Board;
 import com.zfdang.zsmth_android.models.Mail;
-import com.zfdang.zsmth_android.models.MailListContent;
 import com.zfdang.zsmth_android.models.Topic;
 import com.zfdang.zsmth_android.newsmth.AjaxResponse;
 import com.zfdang.zsmth_android.newsmth.SMTHHelper;
@@ -206,11 +205,10 @@ public class MainActivity extends SMTHBaseActivity
       }
     });
 
-    WorkManager.getInstance(getApplicationContext()).cancelAllWorkByTag(MaintainUserStatusWorker.class.getName());
     // setup receiver to receive user status update from periodical background service
     setupUserStatusReceiver();
 
-    // 冷启动校正：会话有效但状态机不是LOGGED_IN时强制纠正(解决注销后cookie未清的死锁)
+    // 冷启动验证保留用户主动退出状态。
     com.zfdang.zsmth_android.helpers.LoginStateManager.reconcileOnColdStart();
 
     // schedule the periodical background service
@@ -470,7 +468,6 @@ public class MainActivity extends SMTHBaseActivity
             mailListFragment.setCurrentFolder(MailListFragment.REPLY_LABEL);
           }
           // force mail fragment to reload
-          MailListContent.clear();
 
           fm.beginTransaction().replace(R.id.content_frame, mailListFragment).commitAllowingStateLoss();
           // switch title of mainActivity
@@ -905,6 +902,7 @@ public class MainActivity extends SMTHBaseActivity
   public void onLogout(final Runnable onDone) {
     // 状态机：用户主动注销 → USER_LOGGED_OUT（禁止自动登录）
     com.zfdang.zsmth_android.helpers.LoginStateManager.onUserLogout();
+    if (mailListFragment != null) mailListFragment.clearMailbox();
     UpdateNavigationViewHeader();
 
     // 兜底：网络卡住时最多等 5 秒也要继续下一步，避免批量流程停滞
@@ -1220,5 +1218,13 @@ public class MainActivity extends SMTHBaseActivity
     public void run() {
       mDoubleBackToExit = false;
     }
+  }
+
+  @Override protected void onDestroy() {
+    if (mReceiver != null) {
+      mReceiver.setReceiver(null);
+      if (SMTHApplication.mUserStatusReceiver == mReceiver) SMTHApplication.mUserStatusReceiver = null;
+    }
+    super.onDestroy();
   }
 }

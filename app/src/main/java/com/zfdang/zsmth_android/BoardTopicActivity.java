@@ -69,6 +69,10 @@ public class BoardTopicActivity extends SMTHBaseActivity
     private final String TAG = "BoardTopicActivity";
 
     private Board mBoard = null;
+    private final TopicListContent boardContent = new TopicListContent();
+    private final io.reactivex.disposables.SerialDisposable listRequest =
+        new io.reactivex.disposables.SerialDisposable();
+    private boolean loadingPage;
 
     private int mCurrentPageNo = 1;
     private int LOAD_MORE_THRESHOLD = 1;
@@ -94,6 +98,7 @@ public class BoardTopicActivity extends SMTHBaseActivity
 
     @Override
     protected void onDestroy() {
+        listRequest.dispose();
         super.onDestroy();
         SwipeBackHelper.onDestroy(this);
     }
@@ -165,7 +170,7 @@ public class BoardTopicActivity extends SMTHBaseActivity
         mRecyclerView.addItemDecoration(new DividerItemDecoration(this, LinearLayoutManager.VERTICAL, 0));
         LinearLayoutManager linearLayoutManager = new WrapContentLinearLayoutManager(this);
         mRecyclerView.setLayoutManager(linearLayoutManager);
-        mRecyclerView.setAdapter(new BoardTopicRecyclerViewAdapter(TopicListContent.BOARD_TOPICS, this));
+        mRecyclerView.setAdapter(new BoardTopicRecyclerViewAdapter(boardContent.BOARD_TOPICS, this));
 
         // enable endless loading
         mScrollListener = new EndlessRecyclerOnScrollListener(linearLayoutManager) {
@@ -189,13 +194,13 @@ public class BoardTopicActivity extends SMTHBaseActivity
         assert board != null;
         if (mBoard == null || !mBoard.getBoardEngName().equals(board.getBoardEngName())) {
             mBoard = board;
-            TopicListContent.clearBoardTopics();
+            boardContent.clearBoardTopics();
             mCurrentPageNo = 1;
         }
 
         updateTitle();
 
-        if (TopicListContent.BOARD_TOPICS.size() == 0) {
+        if (boardContent.BOARD_TOPICS.size() == 0) {
             // only load boards on the first time
             // 按回复排序：服务端已按最后回复倒序，直接普通分页加载即可
             // 按发帖排序：服务端是按回复排的，才需要预读多页后本地全局重排
@@ -339,7 +344,7 @@ public class BoardTopicActivity extends SMTHBaseActivity
 
     // load topics from next page, without alert
     public void loadMoreItems() {
-        if (isSearchMode || (mSwipeRefreshLayout != null && mSwipeRefreshLayout.isRefreshing()) || pDialog.isShowing()) {
+        if (loadingPage || isSearchMode || (mSwipeRefreshLayout != null && mSwipeRefreshLayout.isRefreshing()) || pDialog.isShowing()) {
             return;
         }
         // 按发帖排序是一次性全局排序(无分页符)，禁用分页加载；
@@ -348,31 +353,26 @@ public class BoardTopicActivity extends SMTHBaseActivity
             return;
         }
 
-        mCurrentPageNo += 1;
-        // Log.d(TAG, mCurrentPageNo + " page is loading now...");
-        LoadBoardTopics();
+        loadBoardPage(boardContent.BOARD_TOPICS.isEmpty() ? 1 : mCurrentPageNo + 1);
     }
 
     @Override
     public void onRefresh() {
-        // 由 SwipeRefreshLayout 下拉或双击收藏夹tab触发，不弹进度框
-        if (!isSearchMode && mSetting.getTopicSortMode() == Settings.SORT_BY_PUBLISH_TIME) {
-            // 按发帖排序才需要预读+全局重排
-            mTotalPagesReachedLimit = false;
-            loadAllPagesAndSortGlobally();
-            if (mSwipeRefreshLayout != null && mSwipeRefreshLayout.isRefreshing()) mSwipeRefreshLayout.setRefreshing(false);
-            return;
+        if (isSearchMode) {
+            boardContent.clearBoardTopics();
+            mRecyclerView.getAdapter().notifyDataSetChanged();
         }
-        mCurrentPageNo = 1;
-        TopicListContent.clearBoardTopics();
-        mRecyclerView.getAdapter().notifyDataSetChanged();
-        LoadBoardTopics();
+        isSearchMode = false;
+        if (mSetting.getTopicSortMode() == Settings.SORT_BY_PUBLISH_TIME) {
+            loadAllPagesAndSortGlobally();
+        } else {
+            loadBoardPage(1);
+        }
     }
 
-    /** 按当前排序模式刷新：回复=普通分页重取第一页；发帖=预读全局重排 */
     private void refreshBoard() {
-        if (!isSearchMode && mSetting.getTopicSortMode() == Settings.SORT_BY_PUBLISH_TIME) {
-            mTotalPagesReachedLimit = false;
+        if (mSetting.getTopicSortMode() == Settings.SORT_BY_PUBLISH_TIME) {
+            isSearchMode = false;
             loadAllPagesAndSortGlobally();
         } else {
             RefreshBoardTopicFromPageOne();
@@ -381,92 +381,49 @@ public class BoardTopicActivity extends SMTHBaseActivity
 
     public void RefreshBoardTopicFromPageOne() {
         showProgress("刷新版面文章...");
-
-        TopicListContent.clearBoardTopics();
-        mRecyclerView.getAdapter().notifyDataSetChanged();
-
-        mCurrentPageNo = 1;
-        LoadBoardTopics();
+        loadBoardPage(1);
     }
 
     public void RefreshBoardTopicsWithoutClear() {
         showProgress("加载版面文章...");
-
-        LoadBoardTopics();
+        loadBoardPage(mCurrentPageNo);
     }
 
-    public void LoadBoardTopics() {
-
+    private void loadBoardPage(int page) {
         isSearchMode = false;
-        mGlobalSortMode = false; // 普通分页加载，恢复分页符
-        final SMTHHelper helper = SMTHHelper.getInstance();
+        mLoadingAllForSort = false;
+        loadingPage = true;
+        String board = mBoard.getBoardEngName();
+        listRequest.set(SMTHHelper.getInstance().wService.getBoardTopicsByPage(board, Integer.toString(page))
+            .subscribeOn(Schedulers.io())
+            .map(body -> SMTHHelper.ParseBoardTopicsFromWWW(body.string(), board))
+            .observeOn(AndroidSchedulers.mainThread())
+            .subscribe(topics -> {
+                loadingPage = false;
+                mGlobalSortMode = false;
+                mCurrentPageNo = page;
+                if (page == 1) boardContent.clearBoardTopics();
+                int start = boardContent.BOARD_TOPICS.size();
+                boardContent.addBoardTopic(new Topic("第 " + page + " 页"), board);
+                for (Topic topic : topics) {
+                    if (!topic.isSticky || mSetting.isShowSticky()) boardContent.addBoardTopic(topic, board);
+                }
+                if (page == 1) mRecyclerView.getAdapter().notifyDataSetChanged();
+                else mRecyclerView.getAdapter().notifyItemRangeInserted(start, boardContent.BOARD_TOPICS.size() - start);
+                clearLoadingHints();
+            }, error -> boardLoadFailed(page, error)));
+    }
 
-        helper.wService.getBoardTopicsByPage(mBoard.getBoardEngName(), Integer.toString(mCurrentPageNo))
-                .flatMap(new Function<ResponseBody, ObservableSource<Topic>>() {
-                    @Override
-                    public ObservableSource<Topic> apply(@NonNull ResponseBody responseBody) throws Exception {
-                        try {
-                            String response = responseBody.string();
-                            List<Topic> topics = SMTHHelper.ParseBoardTopicsFromWWW(response);
-                            // add page separator
-                            Topic separator = new Topic(String.format("第 %d 页", mCurrentPageNo));
-                            separator.isCategory = true;
-                            topics.add(0, separator);
-                            // return
-                            return Observable.fromIterable(topics);
-                        } catch (Exception e) {
-                            Log.e(TAG, "call: " + Log.getStackTraceString(e));
-                            // 不能 return null：RxJava flatMap 返回 null 会抛 NullPointerException，
-                            // 且异常被吞导致 onError 不触发、用户看不到任何提示(如"需要登录")。
-                            // 把异常作为 Observable.error 传播，交给 onError 统一处理。
-                            return Observable.error(e);
-                        }
-                    }
-                })
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
-                .subscribe(new Observer<Topic>() {
-                    @Override
-                    public void onSubscribe(@NonNull Disposable disposable) {
-                    }
-
-                    @Override
-                    public void onNext(@NonNull Topic topic) {
-                        // Log.d(TAG, topic.toString());
-                        if (!topic.isSticky || mSetting.isShowSticky()) {
-                            if (TopicListContent.addBoardTopic(topic, mBoard.getBoardEngName())) {
-                                mRecyclerView.post(new Runnable() {
-                                    public void run() {
-                                        // There is no need to use notifyDataSetChanged()
-                                        mRecyclerView.getAdapter().notifyItemInserted(TopicListContent.BOARD_TOPICS.size() - 1);
-                                    }
-                                });
-                            }
-                        }
-                    }
-
-                    @Override
-                    public void onError(@NonNull Throwable e) {
-                        clearLoadingHints();
-
-                        // 未登录/需阅读验证：统一走 LoginRecoveryHelper(方案C)
-                        if (e instanceof com.zfdang.zsmth_android.newsmth.GuestReadVerificationException) {
-                            com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
-                                    BoardTopicActivity.this, "board", BoardTopicActivity.this::refreshBoard);
-                        } else {
-                            Toast.makeText(SMTHApplication.getAppContext(), String.format("获取第%d页的帖子失败!\n", mCurrentPageNo) + e.toString(),
-                                    Toast.LENGTH_LONG).show();
-                        }
-                        mCurrentPageNo -= 1;
-                    }
-
-                    @Override
-                    public void onComplete() {
-                        clearLoadingHints();
-                        // 按发表时间模式走 loadAllPagesAndSortByPublishTime 全局排序，
-                        // 这里的普通分页加载不再做分段排序（该模式下不触发分页加载）
-                    }
-                });
+    private void boardLoadFailed(int page, Throwable error) {
+        loadingPage = false;
+        mLoadingAllForSort = false;
+        clearLoadingHints();
+        if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isGuestError(error)) {
+            com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
+                this, "board", this::refreshBoard);
+        } else {
+            Toast.makeText(this, "加载第 " + page + " 页失败，请重试", Toast.LENGTH_LONG).show();
+        }
     }
 
     /**
@@ -477,7 +434,7 @@ public class BoardTopicActivity extends SMTHBaseActivity
     private List<Topic> mSortAllTopics;
     private int mSortTotalPages;
     private boolean mSortByReply; // true=按回复时间, false=按发帖时间
-    private boolean mSortPageHasToday; // 本页是否含「当天」帖子，用于智能停止
+    private final java.util.Set<String> sortedIds = new java.util.HashSet<>();
     private boolean mGlobalSortMode = false; // 当前列表是否为全局排序(无分页符)结果
 
     /**
@@ -487,7 +444,8 @@ public class BoardTopicActivity extends SMTHBaseActivity
     private void loadAllPagesAndSortGlobally() {
         if (mLoadingAllForSort || isSearchMode || mBoard == null) return;
         mLoadingAllForSort = true;
-        mGlobalSortMode = true;
+        loadingPage = false;
+        sortedIds.clear();
         mTotalPagesReachedLimit = false;
         mSortByReply = mSetting.getTopicSortMode() == Settings.SORT_BY_LAST_REPLY;
         mSortAllTopics = new ArrayList<>();
@@ -496,66 +454,47 @@ public class BoardTopicActivity extends SMTHBaseActivity
         loadSortPage(1);
     }
 
-    /** 串行加载第 page 页，完成后根据「是否含当天帖子」和上限决定是否继续 */
+    /** 解析与时间缓存读写均在 IO 线程完成，每一页只提交一次结果。 */
     private void loadSortPage(final int page) {
-        SMTHHelper helper = SMTHHelper.getInstance();
-        helper.wService.getBoardTopicsByPage(mBoard.getBoardEngName(), Integer.toString(page))
+        String board = mBoard.getBoardEngName();
+        listRequest.set(SMTHHelper.getInstance().wService.getBoardTopicsByPage(board, Integer.toString(page))
             .subscribeOn(Schedulers.io())
+            .map(body -> {
+                String response = body.string();
+                List<Topic> topics = SMTHHelper.ParseBoardTopicsFromWWW(response, board);
+                int total = page == 1 ? SMTHHelper.parseBoardTotalPages(response) : 0;
+                return new android.util.Pair<>(total, topics);
+            })
             .observeOn(AndroidSchedulers.mainThread())
-            .subscribe(new Observer<ResponseBody>() {
-                @Override public void onSubscribe(@NonNull Disposable d) {}
-                @Override public void onNext(@NonNull ResponseBody body) {
-                    try {
-                        String response = body.string();
-                        if (page == 1) {
-                            int tp = SMTHHelper.parseBoardTotalPages(response);
-                            mTotalPagesReachedLimit = tp > MAX_PAGES_FOR_GLOBAL_SORT;
-                            mSortTotalPages = Math.min(tp, MAX_PAGES_FOR_GLOBAL_SORT);
-                        }
-                        List<Topic> pageTopics = SMTHHelper.ParseBoardTopicsFromWWW(response);
-                        boolean hasToday = false;
-                        int added = 0;
-                        for (Topic t : pageTopics) {
-                            if (t.isCategory) continue; // 舍弃分页符
-                            if (TopicListContent.isTopicBlocked(t, mBoard.getBoardEngName())) continue;
-                            mSortAllTopics.add(t);
-                            added++;
-                            if (t.isWithinLastDays(SMART_LOAD_DAYS, mSortByReply)) hasToday = true;
-                        }
-                        // 本页一条都没加进来（解析失败/全被屏蔽），也视为无当天数据
-                        mSortPageHasToday = hasToday && added > 0;
-                        Log.d(TAG, "sort load page " + page + ": added=" + added
-                            + " hasToday=" + hasToday + " byReply=" + mSortByReply);
-                    } catch (Exception e) {
-                        Log.e(TAG, "loadAllForSort page " + page + " failed", e);
-                        mSortPageHasToday = false;
-                    }
+            .subscribe(result -> {
+                if (page == 1) {
+                    mTotalPagesReachedLimit = result.first > MAX_PAGES_FOR_GLOBAL_SORT;
+                    mSortTotalPages = Math.min(result.first, MAX_PAGES_FOR_GLOBAL_SORT);
                 }
-                @Override public void onError(@NonNull Throwable e) {
-                    Log.e(TAG, "loadAllForSort page " + page + " error", e);
+                boolean recent = false;
+                for (Topic t : result.second) {
+                    if (t.isCategory) continue;
+                    if (!t.isSticky && t.isWithinLastDays(SMART_LOAD_DAYS, mSortByReply)) recent = true;
+                    if (TopicListContent.isTopicBlocked(t, board)) continue;
+                    if (!android.text.TextUtils.isEmpty(t.getTopicID()) && !sortedIds.add(t.getTopicID())) continue;
+                    t.setBoardEngName(board);
+                    mSortAllTopics.add(t);
+                }
+                if (page < mSortTotalPages && recent) {
+                    showProgress("加载帖子 " + page + "/" + mSortTotalPages + " 页...");
+                    loadSortPage(page + 1);
+                } else {
+                    mTotalPagesReachedLimit &= page >= mSortTotalPages;
                     finishGlobalSort(mSortAllTopics);
                 }
-                @Override public void onComplete() {
-                    // 停止条件：已到上限，或本页不含当天对应时间（说明再往后都是更旧的）
-                    boolean reachedLimit = page >= mSortTotalPages;
-                    boolean noMoreToday = !mSortPageHasToday;
-                    if (!reachedLimit && !noMoreToday) {
-                        showProgress("加载帖子 " + page + "/" + mSortTotalPages + " 页...");
-                        loadSortPage(page + 1);
-                    } else {
-                        Log.d(TAG, "sort load stop at page " + page
-                            + " reachedLimit=" + reachedLimit + " noMoreToday=" + noMoreToday);
-                        finishGlobalSort(mSortAllTopics);
-                    }
-                }
-            });
+            }, error -> boardLoadFailed(page, error)));
     }
 
     /** 全局排序完成：置顶帖在前，其余按当前排序模式全局倒序，一次性替换列表 */
     private void finishGlobalSort(List<Topic> allTopics) {
-        dismissProgress();
+        clearLoadingHints();
+        mGlobalSortMode = true;
         mLoadingAllForSort = false;
-        if (allTopics.isEmpty()) return;
 
         List<Topic> sticky = new ArrayList<>();
         List<Topic> normal = new ArrayList<>();
@@ -580,8 +519,8 @@ public class BoardTopicActivity extends SMTHBaseActivity
         finalList.addAll(sticky);
         finalList.addAll(normal);
 
-        TopicListContent.clearBoardTopics();
-        TopicListContent.BOARD_TOPICS.addAll(finalList);
+        boardContent.clearBoardTopics();
+        boardContent.BOARD_TOPICS.addAll(finalList);
         if (mRecyclerView.getAdapter() != null) {
             mRecyclerView.getAdapter().notifyDataSetChanged();
         }
@@ -686,12 +625,13 @@ public class BoardTopicActivity extends SMTHBaseActivity
 
     @Override
     public void OnSearchAction(String keyword, String author, boolean elite, boolean attachment) {
-        Log.d(TAG, "OnSearchAction: " + keyword + author + elite + attachment);
 
         isSearchMode = true;
+        loadingPage = false;
+        mLoadingAllForSort = false;
         showProgress("加载搜索结果...");
 
-        TopicListContent.BOARD_TOPICS.clear();
+        boardContent.BOARD_TOPICS.clear();
         mRecyclerView.getAdapter().notifyDataSetChanged();
 
         String eliteStr = null;
@@ -700,48 +640,19 @@ public class BoardTopicActivity extends SMTHBaseActivity
         String attachmentStr = null;
         if (attachment) attachmentStr = "on";
 
-        SMTHHelper helper = SMTHHelper.getInstance();
-        helper.wService.searchTopicInBoard(keyword, author, eliteStr, attachmentStr, this.mBoard.getBoardEngName())
-                .subscribeOn(Schedulers.io())
-                .observeOn(AndroidSchedulers.mainThread())
-                .flatMap(new Function<ResponseBody, ObservableSource<Topic>>() {
-                    @Override
-                    public ObservableSource<Topic> apply(@NonNull ResponseBody responseBody) throws Exception {
-                        try {
-                            String response = responseBody.string();
-                            List<Topic> topics = SMTHHelper.ParseSearchResultFromWWW(response);
-                            Topic topic = new Topic("搜索模式 - 下拉或按返回键退出搜索模式");
-                            topics.add(0, topic);
-                            return Observable.fromIterable(topics);
-                        } catch (Exception e) {
-                            Log.d(TAG, Log.getStackTraceString(e));
-                            return null;
-                        }
-                    }
-                })
-                .subscribe(new Observer<Topic>() {
-                    @Override
-                    public void onSubscribe(@NonNull Disposable disposable) {
-
-                    }
-
-                    @Override
-                    public void onNext(@NonNull Topic topic) {
-                        if (TopicListContent.addBoardTopic(topic, mBoard.getBoardEngName())) {
-                            mRecyclerView.getAdapter().notifyItemInserted(TopicListContent.BOARD_TOPICS.size() - 1);
-                        }
-                    }
-
-                    @Override
-                    public void onError(@NonNull Throwable e) {
-                        Toast.makeText(SMTHApplication.getAppContext(), "加载搜索结果失败!\n" + e.toString(), Toast.LENGTH_LONG).show();
-
-                    }
-
-                    @Override
-                    public void onComplete() {
-                        dismissProgress();
-                    }
-                });
+        String board = mBoard.getBoardEngName();
+        listRequest.set(SMTHHelper.getInstance().wService.searchTopicInBoard(keyword, author, eliteStr, attachmentStr, board)
+            .subscribeOn(Schedulers.io())
+            .map(body -> SMTHHelper.ParseSearchResultFromWWW(body.string()))
+            .observeOn(AndroidSchedulers.mainThread())
+            .subscribe(topics -> {
+                boardContent.addBoardTopic(new Topic("搜索模式 - 下拉或按返回键退出搜索模式"), board);
+                for (Topic topic : topics) boardContent.addBoardTopic(topic, board);
+                mRecyclerView.getAdapter().notifyDataSetChanged();
+                clearLoadingHints();
+            }, error -> {
+                clearLoadingHints();
+                Toast.makeText(this, "加载搜索结果失败，请重试", Toast.LENGTH_LONG).show();
+            }));
     }
 }

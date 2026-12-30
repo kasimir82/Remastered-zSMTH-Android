@@ -27,7 +27,6 @@ import com.zfdang.zsmth_android.helpers.BlockListManager;
 import com.zfdang.zsmth_android.helpers.FileLess;
 import com.zfdang.zsmth_android.helpers.FileSizeUtil;
 import com.zfdang.zsmth_android.helpers.TripleLogReader;
-import com.zfdang.zsmth_android.models.MailListContent;
 import com.zfdang.zsmth_android.newsmth.SMTHHelper;
 
 import io.reactivex.android.schedulers.AndroidSchedulers;
@@ -372,7 +371,6 @@ public class MineFragment extends Fragment {
         // 显式回到收件箱: 否则之前点过"回复我的"后 folder 停留在 REPLY_LABEL,
         // 再点"站内信"会错误地显示回复列表。
         activity.mailListFragment.setCurrentFolder(MailListFragment.INBOX_LABEL);
-        MailListContent.clear();
         activity.onNavigationItemID(R.id.nav_mail);
         break;
 
@@ -383,7 +381,6 @@ public class MineFragment extends Fragment {
           break;
         }
         activity.mailListFragment.setCurrentFolder(MailListFragment.REPLY_LABEL);
-        MailListContent.clear();
         activity.onNavigationItemID(R.id.nav_mail);
         break;
 
@@ -541,10 +538,13 @@ public class MineFragment extends Fragment {
     input.setText(Settings.getInstance().getSignature());
     input.setSelection(input.getText().length());
     input.setHint("例如：Mi 11 Pro");
+    android.widget.FrameLayout container = new android.widget.FrameLayout(activity);
+    container.setPadding(24, 8, 24, 0);
+    container.addView(input);
 
     new AlertDialog.Builder(activity)
         .setTitle("设备型号")
-        .setView(input, 24, 8, 24, 0)
+        .setView(container)
         .setPositiveButton("保存", (dialog, which) -> {
           Settings.getInstance().setSignature(input.getText().toString().trim());
           buildItems();
