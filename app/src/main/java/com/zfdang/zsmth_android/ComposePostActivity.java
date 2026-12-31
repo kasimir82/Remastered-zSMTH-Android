@@ -633,6 +633,9 @@ public class ComposePostActivity extends SMTHBaseActivity {
         || mPostContext.getComposingMode() == ComposePostContext.MODE_REPLY_POST) {
       resp2 =
           SMTHHelper.publishPost(mPostContext.getBoardEngName(), mTitle.getText().toString(), postContent, "0", mPostContext.getPostId(), mCaptchaProof);
+      // 仅观察正文发布接口，上传附件的成功响应不计入回帖。
+      final ReplyHistory.Pending reply = ReplyHistory.capture(mPostContext);
+      if (reply != null) resp2 = resp2.doOnNext(reply::recordIfConfirmed);
     } else if (mPostContext.getComposingMode() == ComposePostContext.MODE_EDIT_POST) {
       postContent = mContent.getText().toString();
       if (Settings.getInstance().bUseSignature()) {
@@ -658,8 +661,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
             // 站方此时 ajax_st 仍是 1(看似成功)，但实际未发出，必须拦截并让用户换方式重发。
             String code = ajaxResponse.getAjax_code();
             String msg = ajaxResponse.getAjax_msg();
-            boolean isSensitive = "0405".equals(code)
-                || (msg != null && (msg.contains("不当内容") || msg.contains("需经审核")));
+            boolean isSensitive = PublishSequence.needsReview(ajaxResponse);
             // [流程日志] 服务器响应 + 拦截判断
             flowLog("===== SERVER RESPONSE =====");
             flowLog(respDetail);

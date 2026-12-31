@@ -34,3 +34,12 @@
 ## 免责声明
 
 本仓库为个人学习与自用目的的修改版本，与水木社区官方无关。请遵守论坛规则，合理使用。
+
+## 本地构建与签名
+
+用 `./gradlew :app:assembleDebug` 构建调试版。运行 `./gradlew :app:assembleRelease` 时，Gradle 从当前用户的 `~/.android/rzsmth/` 目录读取以下文件。
+
+- `release.jks` 存放自己的签名密钥。
+- `signing.properties` 包含 `storePassword`、`keyAlias` 和 `keyPassword` 三个属性，每行一个 `名称=值`。
+
+配置齐全时生成 `RzSMTH-release.apk`。缺少配置时生成 `RzSMTH-release-unsigned.apk`，需签名后才能安装。请在仓库外单独备份密钥和密码。

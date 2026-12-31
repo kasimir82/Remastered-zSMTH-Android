@@ -19,6 +19,14 @@ public class ComposePostContext implements Parcelable {
   private String boardEngName;
   private String postTitle;
   private String postId;
+  // postId 是被回复的楼层，topicId 才是打开整个主题需要的 ID。
+  private String topicId;
+  private String boardLabel;
+
+  public String getTopicId() { return topicId; }
+  public void setTopicId(String value) { topicId = value; }
+  public String getBoardLabel() { return boardLabel; }
+  public void setBoardLabel(String value) { boardLabel = value; }
   private String postContent;
   private String postAuthor;
 
@@ -112,6 +120,8 @@ public class ComposePostContext implements Parcelable {
     dest.writeString(this.postContent);
     dest.writeString(this.postAuthor);
     dest.writeInt(this.composingMode);
+    dest.writeString(topicId);
+    dest.writeString(boardLabel);
   }
 
   protected ComposePostContext(Parcel in) {
@@ -121,6 +131,8 @@ public class ComposePostContext implements Parcelable {
     this.postContent = in.readString();
     this.postAuthor = in.readString();
     this.composingMode = in.readInt();
+    topicId = in.readString();
+    boardLabel = in.readString();
   }
 
   public static final Creator<ComposePostContext> CREATOR = new Creator<ComposePostContext>() {

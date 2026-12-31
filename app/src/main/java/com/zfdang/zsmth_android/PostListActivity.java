@@ -1009,6 +1009,8 @@ public class PostListActivity extends SMTHBaseActivity
     postContext.setPostTitle(mTopic.getTitle());
     postContext.setPostAuthor(post.getRawAuthor());
     postContext.setPostContent(post.getRawContent());
+    postContext.setTopicId(mTopic.getTopicID());
+    postContext.setBoardLabel(mTopic.getBoardChsName());
     postContext.setComposingMode(ComposePostContext.MODE_REPLY_POST);
     Intent intent = new Intent(this, ComposePostActivity.class);
     intent.putExtra(SMTHApplication.COMPOSE_POST_CONTEXT, postContext);

@@ -72,15 +72,6 @@
         android:title="信息流设置" />
   </PreferenceCategory>
 
-  <PreferenceCategory android:title="图片设置">
-    <CheckBoxPreference
-        app:iconSpaceReserved="false"
-        android:defaultValue="on"
-        android:key="setting_image_source_cdn"
-        android:summaryOff="从水木加载图片(海外访问使用)"
-        android:summaryOn="从CDN加载图片(推荐)"
-        android:title="图片来源"/>
-  </PreferenceCategory>
 
   <PreferenceCategory android:title="提醒">
     <CheckBoxPreference

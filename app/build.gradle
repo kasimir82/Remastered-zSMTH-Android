@@ -8,8 +8,19 @@ def getDate() {
     return formattedDate
 }
 // 姣忔鏀圭増 versionCode 鍔犱竴锛泇ersionName 鎵嬪姩閫掑锛屼笉鐢ㄦ瀯寤烘棩鏈燂紝渚夸簬鎸夌増鏈拷韪?
-def releaseVersionCode = 1502
-def appVersion = '26.15.2'
+def releaseVersionCode = 1503
+def appVersion = '26.15.3'
+
+// 仅从当前用户目录读取发布签名，源码和构建脚本中不存放密钥。
+def signingDir = new File(System.getProperty('user.home'), '.android/rzsmth')
+def signingPropsFile = new File(signingDir, 'signing.properties')
+def releaseKeyStore = new File(signingDir, 'release.jks')
+def signingProps = new Properties()
+if (signingPropsFile.isFile()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def canSignRelease = releaseKeyStore.isFile() &&
+        ['storePassword', 'keyAlias', 'keyPassword'].every { signingProps.getProperty(it) }
 
 android {
     compileSdkVersion rootProject.compileSdkVersion
@@ -30,10 +41,21 @@ android {
         // Enabling multidex support.
         multiDexEnabled true
     }
+    signingConfigs {
+        if (canSignRelease) {
+            release {
+                storeFile releaseKeyStore
+                storePassword signingProps.getProperty('storePassword')
+                keyAlias signingProps.getProperty('keyAlias')
+                keyPassword signingProps.getProperty('keyPassword')
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (canSignRelease) signingConfig signingConfigs.release
         }
     }
     // http://www.sollyu.com/android-apk-studio-generated-automatically-appends-a-version-number/
@@ -41,7 +63,7 @@ android {
         variant.outputs.all { output ->
             if(buildType.name == "release") {
                 // 鍙戝竷鍖呬笉甯︾増鏈彿锛屼究浜庡浐瀹氬垎浜矾寰?
-                output.outputFileName = new File("RzSMTH-release.apk" );
+                output.outputFileName = canSignRelease ? 'RzSMTH-release.apk' : 'RzSMTH-release-unsigned.apk'
             } else {
                 output.outputFileName = new File("RzSMTH" + "-" + buildType.name + "-v" + defaultConfig.versionName + ".apk" );
             }

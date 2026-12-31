@@ -52,6 +52,10 @@
             android:exported="false"
             android:label="屏蔽设置"
             android:theme="@style/AppTheme.NoActionBar" />
+        <activity android:name=".ReplyHistoryActivity"
+            android:exported="false"
+            android:label="我发出的回复"
+            android:theme="@style/AppTheme.NoActionBar" />
         <activity android:name=".FeedSettingsActivity"
             android:exported="false"
             android:label="信息流设置"

@@ -127,6 +127,7 @@ public class MineFragment extends Fragment {
       if (replyBadge <= 0) replyBadge = 1;
     }
     items.add(MineItem.rowWithBadge("reply_to_me", R.drawable.ic_mine_bell, "回复我的", null, replyBadge));
+    items.add(MineItem.row("my_replies", R.drawable.ic_mine_replies, "我发出的回复", null));
     items.add(MineItem.row("draft", R.drawable.ic_mine_draft, "发帖草稿", draftSummary()));
     items.add(MineItem.row("feed_settings", R.drawable.ic_mine_nav, "信息流设置", feedSummary()));
 
@@ -148,9 +149,6 @@ public class MineFragment extends Fragment {
     // 「隐藏置顶」= 不显示置顶帖；与 isShowSticky 相反，默认开启(即默认隐藏置顶)
     items.add(MineItem.toggle("hide_sticky", R.drawable.ic_mine_star, "隐藏置顶帖", null, !settings.isShowSticky()));
     items.add(MineItem.toggle("board_master", R.drawable.ic_mine_shield, "版主专用功能", null, settings.isBoardMasterOnly()));
-
-    items.add(MineItem.section("图片"));
-    items.add(MineItem.toggle("img_cdn", R.drawable.ic_mine_image, "从 CDN 加载图片", null, settings.isImageSourceCDN()));
 
     items.add(MineItem.section("发帖"));
     items.add(MineItem.toggle("signature", R.drawable.ic_mine_signature, "添加设备签名", null, settings.bUseSignature()));
@@ -384,6 +382,10 @@ public class MineFragment extends Fragment {
         activity.onNavigationItemID(R.id.nav_mail);
         break;
 
+      case "my_replies":
+        startActivity(new Intent(activity, ReplyHistoryActivity.class));
+        break;
+
       case "draft":
         onDraftClicked(activity);
         break;
@@ -474,9 +476,6 @@ public class MineFragment extends Fragment {
         break;
       case "board_master":
         settings.setBoardMasterOnly(value);
-        break;
-      case "img_cdn":
-        settings.setImageSourceCDN(value);
         break;
       case "signature":
         settings.setUseSignature(value);

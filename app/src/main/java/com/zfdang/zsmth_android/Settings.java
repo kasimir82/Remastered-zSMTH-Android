@@ -331,24 +331,6 @@ public class Settings {
     }
   }
 
-  // load image from cdn, or from smth website directly
-  // https://www.mysmth.net/nForum/#!article/PocketLife/3100239
-  // https://static.mysmth.net/nForum/#!article/PocketLife/3100239
-  private static final String IMAGE_SOURCE_CDN = "IMAGE_SOURCE_CDN";
-  private boolean bImageSourceCDN;
-
-  public boolean isImageSourceCDN() {
-    return bImageSourceCDN;
-  }
-
-  public void setImageSourceCDN(boolean value) {
-    if (this.bImageSourceCDN != value) {
-      this.bImageSourceCDN = value;
-      mEditor.putBoolean(IMAGE_SOURCE_CDN, this.bImageSourceCDN);
-      mEditor.commit();
-    }
-  }
-
   // show board master only items in postlist actions
   private static final String BOARD_MASTER_ONLY = "BOARD_MASTER_ONLY";
   private boolean bBoardMasterOnly;
@@ -698,7 +680,6 @@ public class Settings {
     // 总是加载原图已写死为开（兼容旧配置存过 false 的情况）
     bLoadOriginalImage = true;
     bLoginWithVerification = mPreference.getBoolean(LOGIN_WITH_VERIFICATION, true);
-    bImageSourceCDN = mPreference.getBoolean(IMAGE_SOURCE_CDN, true);
     // 图片网格模式已移除，写死关闭（兼容旧配置里存过 true 的情况）
     bImageGridMode = false;
 

@@ -250,6 +250,7 @@ public class MailContentActivity extends SMTHBaseActivity {
 
     if (mMail != null && mMail.isRefferedPost()) {
       postContext.setBoardEngName(mMail.fromBoard);
+      if (mPostGroupId > 0) postContext.setTopicId(Integer.toString(mPostGroupId));
       postContext.setComposingMode(ComposePostContext.MODE_REPLY_POST);
     } else {
       postContext.setComposingMode(ComposePostContext.MODE_REPLY_MAIL);

@@ -46,7 +46,6 @@ public class MyPreferenceFragment extends PreferenceFragmentCompat {
   ListPreference setting_page_turn_vibrate_ms;
   ListPreference setting_fontsize_control;
   CheckBoxPreference login_with_verification;
-  CheckBoxPreference image_source_cdn;
 
   CheckBoxPreference board_master_only;
 
@@ -160,20 +159,6 @@ public class MyPreferenceFragment extends PreferenceFragmentCompat {
           value = (Boolean) newValue;
         }
         Settings.getInstance().setLoginWithVerification(value);
-        return true;
-      }
-    });
-
-    image_source_cdn = (CheckBoxPreference) findPreference("setting_image_source_cdn");
-    image_source_cdn.setChecked(Settings.getInstance().isImageSourceCDN());
-    image_source_cdn.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
-      @Override public boolean onPreferenceChange(Preference preference, Object newValue) {
-        boolean bImageSourceCDN = Settings.getInstance().isImageSourceCDN();
-        if (newValue instanceof Boolean) {
-          Boolean boolVal = (Boolean) newValue;
-          bImageSourceCDN = boolVal;
-        }
-        Settings.getInstance().setImageSourceCDN(bImageSourceCDN);
         return true;
       }
     });

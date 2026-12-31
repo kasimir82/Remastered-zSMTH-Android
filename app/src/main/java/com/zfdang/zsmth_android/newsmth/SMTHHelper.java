@@ -15,7 +15,6 @@ import com.esotericsoftware.kryo.Kryo;
 import com.esotericsoftware.kryo.io.Input;
 import com.esotericsoftware.kryo.io.Output;
 import com.zfdang.SMTHApplication;
-import com.zfdang.zsmth_android.Settings;
 import com.zfdang.zsmth_android.WebviewCookieHandler;
 import com.zfdang.zsmth_android.helpers.MakeList;
 import com.zfdang.zsmth_android.helpers.StringUtils;
@@ -1623,17 +1622,7 @@ public class SMTHHelper {
             .replace("https://www.mysmth.net", SMTH_IMAGE_PREFIX_DIRECT);
       }
 
-      if (Settings.getInstance().isImageSourceCDN()) {
-        url = url.replace(SMTH_IMAGE_PREFIX_DIRECT, SMTH_IMAGE_PREFIX_CDN);
-      } else {
-        url = url.replace(SMTH_IMAGE_PREFIX_CDN, SMTH_IMAGE_PREFIX_DIRECT);
-      }
-      // 记录附件图片的URL转换（原始→最终），便于排查"www能看app不能看"
-      if (original != null && original.contains("/nForum/att/")) {
-        com.zfdang.zsmth_android.helpers.DiagLogger.log("ImageURL", "ATT",
-            com.zfdang.zsmth_android.helpers.DiagLogger.PASS,
-            "original=" + original + " | final=" + url);
-      }
+      url = url.replace(SMTH_IMAGE_PREFIX_DIRECT, SMTH_IMAGE_PREFIX_CDN);
     }
 
     return url;

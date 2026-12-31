@@ -21,7 +21,7 @@ public final class BackupSettings {
         break;
       case "save_info": case "use_device_signature": case "hide_zero_reply": case "show_sticky_topic":
       case "LOAD_ORIGINAL_IMAGE": case "IMAGE_GRID_MODE": case "LOGIN_WITH_VERIFICATION":
-      case "IMAGE_SOURCE_CDN": case "BOARD_MASTER_ONLY": case "NIGHT_MODE":
+      case "BOARD_MASTER_ONLY": case "NIGHT_MODE":
       case "NOTIFICATION_MAIL": case "NOTIFICATION_AT": case "NOTIFICATION_LIKE":
       case "NOTIFICATION_REPLY": case "LAUNCH_HOTTOPIC_AS_ENTRY": case "VOLUME_KEY_SCROLL":
       case "PAGE_TURN_VIBRATE":

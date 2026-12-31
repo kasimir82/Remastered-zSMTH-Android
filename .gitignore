@@ -51,3 +51,14 @@ freeline/
 GITHUB_TOKEN*.md
 /GITEE_TOKEN_DO_NOT_COMMIT.md
 GITEE_TOKEN*.md
+
+# 本地签名材料
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pk8
+*.key
+signing.properties
+keystore.properties
+key.properties

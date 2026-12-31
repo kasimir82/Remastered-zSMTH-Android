@@ -7,6 +7,12 @@ import java.io.IOException;
 final class PublishSequence {
   private PublishSequence() {}
 
+  static boolean needsReview(AjaxResponse response) {
+    String message = response.getAjax_msg();
+    return "0405".equals(response.getAjax_code())
+        || (message != null && (message.contains("不当内容") || message.contains("需经审核")));
+  }
+
   static Observable<AjaxResponse> submit(Observable<AjaxResponse> uploads, Observable<AjaxResponse> publish) {
     if (publish == null) return Observable.error(new IOException("不能识别发布方式，正文未提交"));
     // HTTP 成功也可能携带上传失败的业务码。必须阻止订阅后面的发布请求。
