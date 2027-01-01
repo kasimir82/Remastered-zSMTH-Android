@@ -195,6 +195,13 @@ public class PostRecyclerViewAdapter extends RecyclerView.Adapter<RecyclerView.V
           String size = attachment.getSizeText();
           sizeView.setText((size == null ? "" : size) + (size == null ? status : " · " + status));
           attachmentView.setTag(R.id.attachment_tag, attachment);
+          if (mListener instanceof PostListActivity) {
+            // 独立按钮消费点击，不交给行手势触发播放/翻页。
+            View share = attachmentView.findViewById(R.id.attachment_share);
+            share.setVisibility(View.VISIBLE);
+            share.setContentDescription("分享附件 " + AttachmentDownloadHelper.displayName(attachment));
+            share.setOnClickListener(v -> ((PostListActivity) mListener).shareAttachment(attachment));
+          }
         }
         viewGroup.addView(attachmentView);
 

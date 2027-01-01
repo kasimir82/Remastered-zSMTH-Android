@@ -102,7 +102,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
   private AlertDialog publishDialog;
 
   // 回帖时「发布方式」弹窗的自动兜底时间：到时无人操作即按「正常发送」
-  private static final long PUBLISH_METHOD_TIMEOUT_MS = 10_000L;
+  private static final long PUBLISH_METHOD_TIMEOUT_MS = 5_000L;
   private final ActivityResultLauncher<PickVisualMediaRequest> imagePicker =
       registerForActivityResult(new ActivityResultContracts.PickMultipleVisualMedia(5), this::importImages);
   private final ActivityResultLauncher<Uri> cameraPicker =
@@ -447,7 +447,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
 
   public void publishPost() {
     if (sending || (publishDialog != null && publishDialog.isShowing())) return;
-    // 回帖场景：点发送先弹确认窗(正常发送/取消)，10 秒无操作自动正常发送。
+    // 回帖场景：点发送先弹确认窗(正常发送/取消)，5 秒无操作自动正常发送。
     if (!isRetriedPublish && mPostContext != null
         && mPostContext.getComposingMode() == ComposePostContext.MODE_REPLY_POST) {
       String content = mContent.getText().toString();
@@ -456,7 +456,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
         return;
       }
       blockedOriginalContent = content;
-      showPublishMethodDialog(true); // 回帖：10 秒无操作自动正常发送
+      showPublishMethodDialog(true); // 回帖：5 秒无操作自动正常发送
       return;
     }
     // 用户主动点发送：这是一次全新发布，重置「转换后重试」标记
@@ -465,10 +465,10 @@ public class ComposePostActivity extends SMTHBaseActivity {
   }
 
   /**
-   * 发布方式选择弹窗（正常发送 / 验证码图片 / 竖排 / 取消）。
+   * 发布方式选择弹窗（正常发送 / 取消）。
    *
-   * @param autoSendAfterTimeout 回帖点发送时为 true：10 秒内没有任何点击就自动按「正常发送」，
-   *                             倒计时实时显示在该按钮文字上（如「正常发送 9s」）；
+   * @param autoSendAfterTimeout 回帖点发送时为 true：5 秒内没有任何点击就自动按「正常发送」，
+   *                             倒计时实时显示在该按钮文字上（如「正常发送 4s」）；
    *                             敏感词拦截回调里为 false，避免把同一段被拦截的内容反复重发成死循环。
    */
   private void showPublishMethodDialog(boolean autoSendAfterTimeout) {
@@ -484,13 +484,13 @@ public class ComposePostActivity extends SMTHBaseActivity {
     if (autoSendAfterTimeout) {
       countDownTimer = new CountDownTimer(PUBLISH_METHOD_TIMEOUT_MS, 1000L) {
         @Override public void onTick(long millisUntilFinished) {
-          // 10 -> 9 -> ... -> 1，与「正常发送」之间留一个空格
+          // 5 -> 4 -> ... -> 1，与「正常发送」之间留一个空格
           int seconds = (int) Math.ceil(millisUntilFinished / 1000.0);
           normalButton.setText(String.format(Locale.CHINA, "正常发送 %ds", seconds));
         }
 
         @Override public void onFinish() {
-          flowLog("AUTO CHOICE = NORMAL (10s timeout, no user action)");
+          flowLog("AUTO CHOICE = NORMAL (5s timeout, no user action)");
           // 复用正常发送点击逻辑，保证与手点完全一致
           if (dialog.isShowing() && !isFinishing() && !isDestroyed()) normalButton.performClick();
         }
@@ -528,7 +528,7 @@ public class ComposePostActivity extends SMTHBaseActivity {
     publishDialog = dialog;
     dialog.show();
     if (countDownTimer != null) {
-      countDownTimer.start(); // 立刻回调一次 onTick，按钮初始即为「正常发送 10s」
+      countDownTimer.start(); // 立刻回调一次 onTick，按钮初始即为「正常发送 5s」
     }
   }
 

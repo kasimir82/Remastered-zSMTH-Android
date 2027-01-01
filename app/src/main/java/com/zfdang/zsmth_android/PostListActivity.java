@@ -2,6 +2,7 @@ package com.zfdang.zsmth_android;
 
 import android.Manifest;
 import android.app.ProgressDialog;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -220,6 +221,7 @@ public class PostListActivity extends SMTHBaseActivity
   @Override
   protected void onDestroy() {
     pageRequest.dispose();
+    dismissAttachmentProgress();
     super.onDestroy();
     SwipeBackHelper.onDestroy(this);
   }
@@ -747,48 +749,82 @@ public class PostListActivity extends SMTHBaseActivity
     return super.onKeyUp(keyCode, event);
   }
 
-  /** 点击帖内可下载附件：后台下载到 cache/attachments，完成后用系统播放器打开本地文件 */
-  @Override public boolean onAttachmentClicked(final Attachment attachment) {
+  private ProgressDialog attachmentProgress;
+
+  @Override public boolean onAttachmentClicked(Attachment attachment) {
+    return prepareAttachment(attachment, false);
+  }
+
+  void shareAttachment(Attachment attachment) {
+    prepareAttachment(attachment, true);
+  }
+
+  private void dismissAttachmentProgress() {
+    if (attachmentProgress != null) {
+      attachmentProgress.dismiss();
+      attachmentProgress = null;
+    }
+  }
+
+  private boolean prepareAttachment(Attachment attachment, boolean share) {
     if (attachment == null) return false;
-    final ProgressDialog progress = new ProgressDialog(this);
+    if (attachmentProgress != null || isFinishing() || isDestroyed()) return true;
+    File cached = AttachmentDownloadHelper.getLocalFile(this, attachment);
+    if (cached.isFile() && cached.length() > 0) {
+      openLocalAttachment(cached, attachment, share);
+      return true;
+    }
+
+    ProgressDialog progress = new ProgressDialog(this);
+    attachmentProgress = progress;
     progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
-    progress.setTitle("下载附件");
-    progress.setMessage(attachment.getFileName() == null ? "正在下载…" : attachment.getFileName());
+    progress.setTitle(share ? "正在准备分享" : "下载附件");
+    progress.setMessage(AttachmentDownloadHelper.displayName(attachment));
     progress.setMax(100);
-    progress.setProgress(0);
     progress.setCancelable(false);
     progress.show();
     new Thread(() -> {
       try {
-        final File local = AttachmentDownloadHelper.ensureDownloaded(
-            PostListActivity.this, attachment,
+        File file = AttachmentDownloadHelper.ensureDownloaded(getApplicationContext(), attachment,
             percent -> runOnUiThread(() -> {
               if (progress.isShowing()) progress.setProgress(percent);
             }));
-        attachment.setLocalPath(local.getAbsolutePath());
         runOnUiThread(() -> {
-          if (progress.isShowing()) progress.dismiss();
-          openLocalAttachment(local);
+          if (isFinishing() || isDestroyed()) return;
+          dismissAttachmentProgress();
+          openLocalAttachment(file, attachment, share);
         });
-      } catch (Throwable t) {
+      } catch (Exception error) {
         runOnUiThread(() -> {
-          if (progress.isShowing()) progress.dismiss();
-          Toast.makeText(this, "附件下载失败：" + t.getMessage(), Toast.LENGTH_LONG).show();
+          if (isFinishing() || isDestroyed()) return;
+          dismissAttachmentProgress();
+          Toast.makeText(this, "附件下载失败：" + error.getMessage(), Toast.LENGTH_LONG).show();
         });
       }
-    }).start();
+    }, "PostAttachment").start();
     return true;
   }
 
-  private void openLocalAttachment(File file) {
-    Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".attachments", file);
-    Intent intent = new Intent(Intent.ACTION_VIEW);
-    intent.setDataAndType(uri, AttachmentDownloadHelper.mimeType(file));
-    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+  private void openLocalAttachment(File file, Attachment attachment, boolean share) {
     try {
-      startActivity(intent);
-    } catch (Throwable t) {
-      Toast.makeText(this, "没有可打开该附件的播放器：" + t.getMessage(), Toast.LENGTH_LONG).show();
+      attachment.setLocalPath(file.getAbsolutePath());
+      String name = AttachmentDownloadHelper.displayName(attachment);
+      Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".attachments", file, name);
+      String mime = AttachmentDownloadHelper.mimeType(file);
+      Intent intent = new Intent(share ? Intent.ACTION_SEND : Intent.ACTION_VIEW);
+      intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+      if (share) {
+        intent.setType(mime);
+        intent.putExtra(Intent.EXTRA_STREAM, uri);
+        intent.setClipData(ClipData.newUri(getContentResolver(), name, uri));
+        startActivity(Intent.createChooser(intent, "分享附件"));
+      } else {
+        intent.setDataAndType(uri, mime);
+        startActivity(intent);
+      }
+    } catch (RuntimeException error) {
+      Toast.makeText(this, share ? "无法打开系统分享菜单" : "没有可打开该附件的播放器",
+          Toast.LENGTH_LONG).show();
     }
   }
 

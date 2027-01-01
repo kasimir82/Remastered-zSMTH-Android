@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 回帖发送方式选择弹窗（正常发送 / 取消），回帖 10 秒无操作自动正常发送 -->
+<!-- 回帖发送方式选择弹窗（正常发送 / 取消），回帖 5 秒无操作自动正常发送 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

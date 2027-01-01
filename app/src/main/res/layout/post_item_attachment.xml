@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
@@ -13,14 +14,27 @@
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:contentDescription="附件"
+        app:tint="@color/board_topic_title"
         android:src="@drawable/ic_video_black_48dp" />
+
+    <androidx.appcompat.widget.AppCompatImageButton
+        android:id="@+id/attachment_share"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="分享附件"
+        android:padding="10dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_share_black_24dp"
+        app:tint="@color/board_topic_title"
+        android:visibility="gone" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical"
-        android:paddingLeft="10dp">
+        android:paddingStart="4dp">
 
         <TextView
             android:id="@+id/attachment_name"

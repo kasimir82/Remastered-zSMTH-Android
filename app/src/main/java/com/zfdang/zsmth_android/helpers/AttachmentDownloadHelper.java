@@ -8,7 +8,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Locale;
 import okhttp3.Request;
+import okio.ByteString;
 import okhttp3.Response;
 
 /** /nForum/att/ 下可下载附件的本地缓存：统一放在 cache/attachments，跟随"清除图片/附件缓存"清理 */
@@ -25,20 +27,25 @@ public final class AttachmentDownloadHelper {
     return new File(context.getCacheDir(), DIR);
   }
 
-  /** 用附件 URL 末段做文件名主体，避免不同帖子的同名文件互相覆盖 */
-  public static File getLocalFile(Context context, Attachment attach) {
-    File dir = getCacheDir(context);
-    if (!dir.exists()) dir.mkdirs();
-    String url = attach.getOriginalImageSource();
-    String id = url == null ? "att" : url.substring(url.lastIndexOf('/') + 1);
-    id = id.replaceAll("[^A-Za-z0-9_-]", "_");
+  public static String displayName(Attachment attach) {
     String name = attach.getFileName();
-    String ext = "";
-    if (name != null && name.lastIndexOf('.') > 0) {
-      ext = name.substring(name.lastIndexOf('.')).toLowerCase();
-    }
-    if (ext.isEmpty()) ext = ".bin";
-    return new File(dir, id + ext);
+    if (name == null) return "附件";
+    name = name.replaceAll("[\\\\/\\p{Cntrl}]", "_").trim();
+    return name.isEmpty() || name.equals(".") || name.equals("..") ? "附件" : name;
+  }
+
+  // 水木不同主题的附件 URL 末段可能相同。按完整地址区分，避免分享成另一篇的文件。
+  static String cacheName(Attachment attach) {
+    String url = attach.getOriginalImageSource();
+    String name = displayName(attach);
+    int dot = name.lastIndexOf('.');
+    String ext = dot > 0 ? name.substring(dot).toLowerCase(Locale.ROOT) : "";
+    if (!ext.matches("\\.[a-z0-9]{1,12}")) ext = ".bin";
+    return ByteString.encodeUtf8(url == null ? name : url).sha256().hex() + ext;
+  }
+
+  public static File getLocalFile(Context context, Attachment attach) {
+    return new File(getCacheDir(context), cacheName(attach));
   }
 
   /** 已下载就直接返回；否则带登录 Cookie 下载，先写 .tmp 再改名，避免半截文件 */
@@ -54,12 +61,19 @@ public final class AttachmentDownloadHelper {
       if (callback != null) callback.onProgress(100);
       return target;
     }
-    File tmp = new File(target.getAbsolutePath() + ".tmp");
+    File dir = getCacheDir(context);
+    if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+      throw new IOException("无法创建附件缓存目录");
+    }
     Request request = new Request.Builder().url(attach.getOriginalImageSource()).build();
-    Response response = SMTHHelper.getInstance().mHttpClient.newCall(request).execute();
-    try {
+    File tmp = File.createTempFile("att-", ".tmp", dir);
+    try (Response response = SMTHHelper.getInstance().mHttpClient.newCall(request).execute()) {
       if (!response.isSuccessful() || response.body() == null) {
         throw new IOException("HTTP " + response.code());
+      }
+      String type = response.header("Content-Type", "").toLowerCase(Locale.ROOT);
+      if (type.contains("text/html") || type.contains("application/json")) {
+        throw new IOException("未获取到附件，请检查登录状态");
       }
       long total = response.body().contentLength();
       long downloaded = 0;
@@ -81,18 +95,21 @@ public final class AttachmentDownloadHelper {
           }
         }
       }
-      if (callback != null) callback.onProgress(100);
-      if (!tmp.renameTo(target)) {
-        throw new IOException("cannot rename temp file");
+      if (downloaded == 0 || (total >= 0 && downloaded != total)) {
+        throw new IOException("附件下载不完整");
       }
+      if (!tmp.renameTo(target) && !(target.isFile() && target.length() > 0)) {
+        throw new IOException("无法保存附件");
+      }
+      if (callback != null) callback.onProgress(100);
       return target;
     } finally {
-      response.close();
+      if (tmp.exists()) tmp.delete();
     }
   }
 
   public static String mimeType(File file) {
-    String name = file.getName().toLowerCase();
+    String name = file.getName().toLowerCase(Locale.ROOT);
     if (name.endsWith(".mp4")) return "video/mp4";
     if (name.endsWith(".m4v")) return "video/x-m4v";
     if (name.endsWith(".3gp")) return "video/3gpp";
