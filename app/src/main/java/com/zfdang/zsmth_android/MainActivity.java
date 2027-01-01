@@ -593,12 +593,17 @@ public class MainActivity extends SMTHBaseActivity
 //      Log.d(TAG, "receive login result, resultCode = " + resultCode);
       updateUserStatusNow();
     }
-    // 自动恢复登录完成：补刷信息流与收藏夹（拉取触发的页面）
+    // 重登结果可能先于收藏夹首次创建。只立即刷新当前页，避免启动隐藏页面的请求。
     if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isLoginResult(requestCode)
         && resultCode == RESULT_OK) {
       FeedFragment.invalidateCache();
-      if (feedFragment != null) feedFragment.refreshFromMenu();
-      if (favoriteBoardFragment != null) favoriteBoardFragment.RefreshFavoriteBoardsWithCache();
+      Fragment current = getSupportFragmentManager().findFragmentById(R.id.content_frame);
+      if (current instanceof FavoriteBoardFragment) {
+        ((FavoriteBoardFragment) current).RefreshFavoriteBoardsWithCache();
+      } else {
+        if (favoriteBoardFragment != null) favoriteBoardFragment.reloadOnNextOpen();
+        if (current instanceof FeedFragment) ((FeedFragment) current).refreshFromMenu();
+      }
     }
   }
 

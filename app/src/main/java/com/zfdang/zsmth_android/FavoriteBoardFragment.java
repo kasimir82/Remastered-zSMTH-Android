@@ -21,15 +21,12 @@ import com.zfdang.zsmth_android.models.BoardListContent;
 import com.zfdang.zsmth_android.newsmth.SMTHHelper;
 import io.reactivex.ObservableEmitter;
 import io.reactivex.ObservableOnSubscribe;
-import io.reactivex.ObservableSource;
 import io.reactivex.annotations.NonNull;
 import io.reactivex.disposables.Disposable;
 import java.util.ArrayList;
 import java.util.List;
 import io.reactivex.Observable;
-import io.reactivex.Observer;
 import io.reactivex.android.schedulers.AndroidSchedulers;
-import io.reactivex.functions.Function;
 import io.reactivex.schedulers.Schedulers;
 
 /**
@@ -45,11 +42,12 @@ public class FavoriteBoardFragment extends Fragment {
 
   private RecyclerView mRecyclerView = null;
   private SwipeRefreshLayout mSwipeRefreshLayout = null;
-  private boolean mRefreshListCleared = false;
+  private boolean mReloadOnOpen;
+  private Disposable mLoad;
   private String mDefaultTitle = "收藏夹";
 
   // list of favorite paths
-  private List<Board> mFavoritePaths = null;
+  private final List<Board> mFavoritePaths = new ArrayList<>();
 
   public void pushPath(Board board) {
     mFavoritePaths.add(board);
@@ -98,9 +96,6 @@ public class FavoriteBoardFragment extends Fragment {
     super.onCreate(savedInstanceState);
     setHasOptionsMenu(true);
 
-    if (mFavoritePaths == null) {
-      mFavoritePaths = new ArrayList<Board>();
-    }
     updateFavoriteTitle();
   }
 
@@ -138,12 +133,29 @@ public class FavoriteBoardFragment extends Fragment {
       adapter.setItemTouchHelper(helper);
     }
 
-    if (BoardListContent.FAVORITE_BOARDS.size() == 0) {
-      // only load boards on the first time
+    if (mReloadOnOpen) {
+      RefreshFavoriteBoardsWithCache();
+    } else if (BoardListContent.FAVORITE_BOARDS.isEmpty()) {
       RefreshFavoriteBoards();
     }
 
     return root;
+  }
+
+  void reloadOnNextOpen() {
+    mReloadOnOpen = true;
+  }
+
+  @Override public void onDestroyView() {
+    if (mLoad != null && !mLoad.isDisposed()) {
+      mLoad.dispose();
+      mReloadOnOpen = true;
+      clearLoadingHints();
+    }
+    mLoad = null;
+    mRecyclerView = null;
+    mSwipeRefreshLayout = null;
+    super.onDestroyView();
   }
 
   public void showLoadingHints() {
@@ -178,6 +190,12 @@ public class FavoriteBoardFragment extends Fragment {
   }
 
   private void RefreshFavoriteBoards(boolean showDialog) {
+    if (mRecyclerView == null || !isAdded()) {
+      reloadOnNextOpen();
+      return;
+    }
+    mReloadOnOpen = false;
+    if (mLoad != null) mLoad.dispose();
     if (showDialog) {
       showLoadingHints();
     }
@@ -242,51 +260,29 @@ public class FavoriteBoardFragment extends Fragment {
       });
     }
 
-    List<Board> boards = new ArrayList<>();
-    // 下拉刷新失败/服务端返回空时保留旧列表，不清空成白屏
-    mRefreshListCleared = false;
-    Observable.concat(cache, network).first(boards).toObservable().flatMap(new Function<List<Board>, ObservableSource<Board>>() {
-      @Override public ObservableSource<Board> apply(@NonNull List<Board> boards) throws Exception {
-        return Observable.fromIterable(boards);
-      }
-    }).subscribeOn(Schedulers.io()).observeOn(AndroidSchedulers.mainThread()).subscribe(new Observer<Board>() {
-      @Override public void onSubscribe(@NonNull Disposable disposable) {
-        // 不在这里清空：若刷新失败或无数据，保留旧列表
-      }
-
-      @Override public void onNext(@NonNull Board board) {
-        if (!mRefreshListCleared) {
-          BoardListContent.clearFavorites();
-          mRecyclerView.getAdapter().notifyDataSetChanged();
-          mRefreshListCleared = true;
-        }
-        BoardListContent.addFavoriteItem(board);
-        mRecyclerView.getAdapter().notifyItemInserted(BoardListContent.FAVORITE_BOARDS.size());
-        // Log.d(TAG, board.toString());
-      }
-
-      @Override public void onError(@NonNull Throwable e) {
-        clearLoadingHints();
-        // 未登录/需验证：自动恢复登录（自动填表+停在极验处），登录后由 MainActivity 补刷
-        if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isGuestError(e)) {
-          com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
-              getActivity(), "favorite", () -> RefreshFavoriteBoardsWithCache());
-          return;
-        }
-        Toast.makeText(SMTHApplication.getAppContext(), "加载收藏夹失败!\n" + e.toString(), Toast.LENGTH_LONG).show();
-      }
-
-      @Override public void onComplete() {
-        clearLoadingHints();
-        // 按本地保存的顺序重排收藏夹栏（拖拽排序的结果）
-        if (mRefreshListCleared) {
-          com.zfdang.zsmth_android.helpers.FavoriteBoardOrder.applyOrder(
-              finalCurrentPath, BoardListContent.FAVORITE_BOARDS);
-          mRecyclerView.getAdapter().notifyDataSetChanged();
-        }
-        updateFavoriteTitle();
-      }
-    });
+    // 每次只接收一份完整列表，视图销毁或切换目录时取消旧订阅。
+    mLoad = Observable.concat(cache, network).first(new ArrayList<Board>())
+        .subscribeOn(Schedulers.io())
+        .observeOn(AndroidSchedulers.mainThread())
+        .subscribe(boards -> {
+          clearLoadingHints();
+          if (!boards.isEmpty()) {
+            BoardListContent.clearFavorites();
+            BoardListContent.FAVORITE_BOARDS.addAll(boards);
+            com.zfdang.zsmth_android.helpers.FavoriteBoardOrder.applyOrder(
+                finalCurrentPath, BoardListContent.FAVORITE_BOARDS);
+            mRecyclerView.getAdapter().notifyDataSetChanged();
+          }
+          updateFavoriteTitle();
+        }, error -> {
+          clearLoadingHints();
+          if (com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.isGuestError(error)) {
+            com.zfdang.zsmth_android.helpers.LoginRecoveryHelper.handleGuestError(
+                getActivity(), "favorite", this::RefreshFavoriteBoardsWithCache);
+            return;
+          }
+          Toast.makeText(SMTHApplication.getAppContext(), "加载收藏夹失败!\n" + error, Toast.LENGTH_LONG).show();
+        });
   }
 
   private void updateFavoriteTitle() {
